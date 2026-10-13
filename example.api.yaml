@@ -2,63 +2,71 @@
 resources:
   - name: metrics
     roles:
-      read: "metrics:read"
-      write: "metrics:write"
-    paths:
-      - path: /api/v1/metrics/query
-        methods:
-          GET: read
-          POST: read
-      - path: /api/v1/metrics/write
-        methods:
-          POST: write
+      read:
+        name: "metrics:read"
+        paths:
+          - path: /api/v1/metrics/query
+            methods: [GET, POST]
+      write:
+        name: "metrics:write"
+        paths:
+          - path: /api/v1/metrics/write
+            methods: [POST]
 
   - name: logs
     roles:
-      read: "logs:read"
-      write: "logs:write"
-    paths:
-      - path: /api/v1/logs/query
-        methods:
-          GET: read
-          POST: read
-      - path: /api/v1/logs/push
-        methods:
-          POST: write
+      read:
+        name: "logs:read"
+        paths:
+          - path: /api/v1/logs/query
+            methods: [GET, POST]
+      write:
+        name: "logs:write"
+        paths:
+          - path: /api/v1/logs/push
+            methods: [POST]
 
   - name: traces
     roles:
-      read: "traces:read"
-      write: "traces:write"
-    paths:
-      - path: /api/v1/traces
-        methods:
-          GET: read
-          POST: write
-      - path: /api/v1/traces/{id}
-        methods:
-          GET: read
+      read:
+        name: "traces:read"
+        paths:
+          - path: /api/v1/traces
+            methods: [GET]
+          - path: /api/v1/traces/{id}
+            methods: [GET]
+      write:
+        name: "traces:write"
+        paths:
+          - path: /api/v1/traces
+            methods: [POST]
 
   - name: alerts
     roles:
-      read: "alerts:read"
-      write: "alerts:write"
-    paths:
-      - path: /api/v1/alerts
-        methods:
-          GET: read
-          POST: write
+      read:
+        name: "alerts:read"
+        paths:
+          - path: /api/v1/alerts
+            methods: [GET]
+      write:
+        name: "alerts:write"
+        paths:
+          - path: /api/v1/alerts
+            methods: [POST]
 
   - name: silences
     roles:
-      read: "silences:read"
-      write: "silences:write"
-    paths:
-      - path: /api/v1/silences
-        methods:
-          GET: read
-          POST: write
-      - path: /api/v1/silences/{id}
-        methods:
-          GET: read
-          DELETE: write
+      read:
+        name: "silences:read"
+        paths:
+          - path: /api/v1/silences
+            methods: [GET]
+          - path: /api/v1/silences/{id}
+            methods: [GET]
+      write:
+        name: "silences:write"
+        paths:
+          - path: /api/v1/silences
+            methods: [POST]
+          - path: /api/v1/silences/{id}
+            methods: [DELETE]
