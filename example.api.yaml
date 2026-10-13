@@ -1,33 +1,64 @@
 # Illustrative upstream API routes. The authz service does not load this file yet.
 resources:
-  - name: dashboards
+  - name: metrics
     roles:
-      read: "dashboards:read"
-      write: "dashboards:write"
+      read: "metrics:read"
+      write: "metrics:write"
     paths:
-      - path: /api/v1/dashboards
+      - path: /api/v1/metrics/query
         methods:
           GET: read
+          POST: read
+      - path: /api/v1/metrics/write
+        methods:
           POST: write
-      - path: /api/v1/dashboards/{id}
-        methods:
-          GET: read
-          PUT: write
-          PATCH: write
-          DELETE: write
 
-  - name: alert-rules
+  - name: logs
     roles:
-      read: "alert-rules:read"
-      write: "alert-rules:write"
+      read: "logs:read"
+      write: "logs:write"
     paths:
-      - path: /api/v1/alert-rules
+      - path: /api/v1/logs/query
+        methods:
+          GET: read
+          POST: read
+      - path: /api/v1/logs/push
+        methods:
+          POST: write
+
+  - name: traces
+    roles:
+      read: "traces:read"
+      write: "traces:write"
+    paths:
+      - path: /api/v1/traces
         methods:
           GET: read
           POST: write
-      - path: /api/v1/alert-rules/{id}
+      - path: /api/v1/traces/{id}
         methods:
           GET: read
-          PUT: write
-          PATCH: write
+
+  - name: alerts
+    roles:
+      read: "alerts:read"
+      write: "alerts:write"
+    paths:
+      - path: /api/v1/alerts
+        methods:
+          GET: read
+          POST: write
+
+  - name: silences
+    roles:
+      read: "silences:read"
+      write: "silences:write"
+    paths:
+      - path: /api/v1/silences
+        methods:
+          GET: read
+          POST: write
+      - path: /api/v1/silences/{id}
+        methods:
+          GET: read
           DELETE: write
