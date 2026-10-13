@@ -2,6 +2,10 @@
 
 This is a Go scaffold for Envoy's v3 external authorization gRPC service. Every `Check` request currently returns an allow decision. No authorization policy is enforced yet.
 
+## Example API mapping
+
+[example.api.yaml](example.api.yaml) shows how upstream paths and HTTP methods could map to read and write roles for each resource. The `{id}` segment represents one resource identifier. These paths describe requests included in Envoy's `CheckRequest`, not HTTP endpoints served by this process. The service does not load this file yet.
+
 ## Run
 
 Go 1.26 and Make are required.

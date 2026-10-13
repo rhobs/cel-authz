@@ -1,0 +1,33 @@
+# Illustrative upstream API routes. The authz service does not load this file yet.
+resources:
+  - name: dashboards
+    roles:
+      read: "dashboards:read"
+      write: "dashboards:write"
+    paths:
+      - path: /api/v1/dashboards
+        methods:
+          GET: read
+          POST: write
+      - path: /api/v1/dashboards/{id}
+        methods:
+          GET: read
+          PUT: write
+          PATCH: write
+          DELETE: write
+
+  - name: alert-rules
+    roles:
+      read: "alert-rules:read"
+      write: "alert-rules:write"
+    paths:
+      - path: /api/v1/alert-rules
+        methods:
+          GET: read
+          POST: write
+      - path: /api/v1/alert-rules/{id}
+        methods:
+          GET: read
+          PUT: write
+          PATCH: write
+          DELETE: write
