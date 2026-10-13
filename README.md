@@ -1,0 +1,78 @@
+# rhobs-authz-new
+
+This is a Go scaffold for Envoy's v3 external authorization gRPC service. Every `Check` request currently returns an allow decision. No authorization policy is enforced yet.
+
+## Run
+
+Go 1.26 and Make are required.
+
+```sh
+make build
+./bin/rhobs-authz
+```
+
+The gRPC authorization service listens on `:9000`. An HTTP server on `:8080` serves:
+
+- `/livez`: liveness, HTTP 200 while the HTTP server is running
+- `/readyz`: readiness, HTTP 200 while the gRPC server is serving; otherwise HTTP 503
+- `/metrics`: Prometheus metrics, including `ext_authz_checks_total{decision="allow"}` and `ext_authz_check_duration_seconds`
+
+Use flags to change the listen addresses and tracing settings:
+
+| Flag                  | Default          | Purpose                               |
+|-----------------------|------------------|---------------------------------------|
+| `-grpc-addr`          | `:9000`          | gRPC listen address                   |
+| `-http-addr`          | `:8080`          | Probe and metrics listen address      |
+| `-service-name`       | `rhobs-authz`    | Trace service name                    |
+| `-otlp-endpoint`      | `localhost:4317` | OTLP gRPC collector address           |
+| `-otlp-insecure`      | `false`          | Use plaintext instead of TLS for OTLP |
+| `-otlp-timeout`       | `5s`             | OTLP export timeout                   |
+| `-trace-sample-ratio` | `1`              | Root trace sample ratio, from 0 to 1  |
+
+## Tracing
+
+Each `Check` creates an `ext_authz.Check` span. Trace context is read from incoming gRPC metadata and from the HTTP headers in Envoy's `CheckRequest`, when present. Spans are exported over OTLP gRPC. For a local plaintext collector, run:
+
+```sh
+./bin/rhobs-authz -otlp-endpoint=localhost:4317 -otlp-insecure
+```
+
+The collector connection uses TLS unless `-otlp-insecure` is set. The default sampler records all checks. A missing collector does not affect authorization checks or readiness.
+
+## Envoy and Kubernetes
+
+Configure an Envoy HTTP/2 cluster named `rhobs-authz` to reach the plaintext gRPC service on port 9000, then point the ext_authz filter at that cluster:
+
+```yaml
+name: envoy.filters.http.ext_authz
+typed_config:
+  "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
+  grpc_service:
+    envoy_grpc:
+      cluster_name: rhobs-authz
+    timeout: 0.2s
+```
+
+Use the HTTP port for Kubernetes probes and Prometheus scraping:
+
+```yaml
+ports:
+  - name: authz
+    containerPort: 9000
+  - name: admin
+    containerPort: 8080
+livenessProbe:
+  httpGet:
+    path: /livez
+    port: admin
+readinessProbe:
+  httpGet:
+    path: /readyz
+    port: admin
+```
+
+Scrape `http://<pod-ip>:8080/metrics`. Readiness depends on the gRPC listener, not on collector availability.
+
+## Development
+
+`make tools` builds the pinned golangci-lint Go tool. `make lint` checks formatting and runs the linter. `make test-unit` runs unit tests, `make test-integration` runs the tagged integration suite, and `make test` runs both.
