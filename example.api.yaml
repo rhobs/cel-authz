@@ -1,0 +1,226 @@
+# resources define the API resources and their associated roles.
+resources:
+  - name: metrics
+    roles:
+      read:
+        name: "metrics:read"
+        paths:
+          - path: /api/v1/metrics/query
+            methods: [GET, POST]
+      write:
+        name: "metrics:write"
+        paths:
+          - path: /api/v1/metrics/write
+            methods: [POST]
+
+  - name: logs
+    roles:
+      read:
+        name: "logs:read"
+        paths:
+          - path: /api/v1/logs/query
+            methods: [GET, POST]
+      write:
+        name: "logs:write"
+        paths:
+          - path: /api/v1/logs/push
+            methods: [POST]
+
+  - name: traces
+    roles:
+      read:
+        name: "traces:read"
+        paths:
+          - path: /api/v1/traces
+            methods: [GET]
+          - path: /api/v1/traces/{id}
+            methods: [GET]
+      write:
+        name: "traces:write"
+        paths:
+          - path: /api/v1/traces
+            methods: [POST]
+
+  - name: alerts
+    roles:
+      read:
+        name: "alerts:read"
+        paths:
+          - path: /api/v1/alerts
+            methods: [GET]
+      write:
+        name: "alerts:write"
+        paths:
+          - path: /api/v1/alerts
+            methods: [POST]
+
+  - name: silences
+    roles:
+      read:
+        name: "silences:read"
+        paths:
+          - path: /api/v1/silences
+            methods: [GET]
+          - path: /api/v1/silences/{id}
+            methods: [GET]
+      write:
+        name: "silences:write"
+        paths:
+          - path: /api/v1/silences
+            methods: [POST]
+          - path: /api/v1/silences/{id}
+            methods: [DELETE]
+
+# role_mappings map claims to subjects and groups.
+# A claim is a top-level key or a list of nested keys in the JWT payload.
+# The subject or group is identified by its kind, namespace, and ID.
+# The ID is the value of the claim at the specified path.
+# If the value at the claim path is a list, use many: true to map
+# each element to a separate subject or group.
+role_mappings:
+  - type: jwt
+    name: internal-sso
+    issuer: https://issuer.example.com/
+    subjects:
+
+      - kind: principal
+        namespace: organization
+        claim: organization_id
+
+      - kind: principal
+        namespace: user
+        claim: user_id
+
+      - kind: principal
+        namespace: email
+        claim: email
+        when:
+          claim: email_verified
+          equals: true
+
+      - kind: principal
+        namespace: service_account
+        claim: service_account_id
+
+      - kind: group
+        namespace: role
+        claim: [realm_access, roles]
+        many: true
+
+# groups are collections of subjects that can be granted roles together.
+# Members can be principals or other groups.
+# Configured groups use the local namespace; nested groups are transitive.
+# Cycles between configured groups are invalid.
+groups:
+  - name: my-custom-trace-access-group
+    namespace: local
+    members:
+      - kind: group
+        namespace: role
+        id: trace-reader
+      - kind: principal
+        namespace: email
+        id: "analyst@example.com"
+
+# grants assign roles to subjects or groups for specific tenants.
+grants:
+  - tenant: prod-west
+    subject:
+      kind: principal
+      namespace: organization
+      id: org-acme
+    role: "metrics:read"
+
+  - tenant: prod-west
+    subject:
+      kind: principal
+      namespace: organization
+      id: org-acme
+    role: "logs:read"
+
+  - tenant: prod-west
+    subject:
+      kind: principal
+      namespace: organization
+      id: org-acme
+    role: "traces:read"
+
+  - tenant: prod-west
+    subject:
+      kind: principal
+      namespace: organization
+      id: org-acme
+    role: "alerts:read"
+
+  - tenant: prod-west
+    subject:
+      kind: principal
+      namespace: organization
+      id: org-acme
+    role: "silences:read"
+
+  - tenant: shared-demo
+    subject:
+      kind: principal
+      namespace: organization
+      id: org-acme
+    role: "metrics:read"
+
+  - tenant: shared-demo
+    subject:
+      kind: principal
+      namespace: user
+      id: u123
+    role: "logs:read"
+
+  - tenant: shared-demo
+    subject:
+      kind: principal
+      namespace: email
+      id: "analyst@example.com"
+    role: "metrics:read"
+
+  - tenant: shared-demo
+    subject:
+      kind: group
+      namespace: role
+      id: trace-reader
+    role: "traces:read"
+
+  - tenant: shared-demo
+    subject:
+      kind: group
+      namespace: local
+      id: my-custom-trace-access-group
+    role: "traces:read"
+
+# data_sources define how to extract request, tenant, and subject information.
+# Sources are checked in order; the first non-empty value is used.
+# Authorization fails if every source is missing or empty.
+# request_attribute uses CheckRequest fields or derived request values.
+# request.url_path is request.http.path without its query string.
+# dynamic_metadata reads metadata_context.
+data_sources:
+  tenant_source:
+    any_of:
+      - type: context_extension
+        key: tenant
+  method_source:
+    any_of:
+      - type: request_attribute
+        attribute: request.http.method
+      - type: context_extension
+        key: method
+  path_source:
+    any_of:
+      - type: request_attribute
+        attribute: request.url_path
+      - type: context_extension
+        key: path
+  jwt_payload_source:
+    any_of:
+      - type: context_extension
+        key: jwt_payload
+      - type: dynamic_metadata
+        namespace: envoy.filters.http.jwt_authn
+        key: rhobs_authz

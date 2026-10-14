@@ -1,6 +1,6 @@
 GO ?= go
 
-.PHONY: tools fmt lint build test test-unit test-integration
+.PHONY: tools fmt lint build test test-unit test-integration update-golden
 
 tools:
 	$(GO) tool golangci-lint version
@@ -23,3 +23,6 @@ test-integration:
 	$(GO) test -tags=integration ./...
 
 test: test-unit test-integration
+
+update-golden:
+	$(GO) test -count=1 ./internal/pkg/casbin -args -update

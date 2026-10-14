@@ -1,0 +1,114 @@
+resources:
+  - name: telemetry
+    roles:
+      write:
+        name: "telemetry:write"
+        paths:
+          - path: /api/v1/telemetry
+            methods: [POST]
+      read:
+        name: "telemetry:read"
+        paths:
+          - path: /api/v1/telemetry/{id}
+            methods: [HEAD, GET]
+          - path: /api/v1/telemetry
+            methods: [GET]
+
+  - name: reports
+    roles:
+      read:
+        name: "reports:read"
+        paths:
+          - path: /api/v1/reports
+            methods: [GET]
+
+role_mappings:
+  - type: jwt
+    name: sso
+    issuer: https://idp.example.test/
+    subjects:
+      - kind: principal
+        namespace: organization
+        claim: organization_id
+      - kind: principal
+        namespace: user
+        claim: user_id
+      - kind: principal
+        namespace: email
+        claim: email
+        when:
+          claim: email_verified
+          equals: true
+      - kind: group
+        namespace: role
+        claim: [realm_access, roles]
+        many: true
+
+groups:
+  - name: viewers
+    namespace: local
+    members:
+      - kind: principal
+        namespace: email
+        id: reader@example.test
+      - kind: group
+        namespace: role
+        id: telemetry-reader
+
+  - name: operators
+    namespace: local
+    members:
+      - kind: group
+        namespace: local
+        id: viewers
+      - kind: principal
+        namespace: user
+        id: u123
+
+grants:
+  - tenant: prod
+    subject:
+      kind: group
+      namespace: local
+      id: operators
+    role: "telemetry:read"
+
+  - tenant: prod
+    subject:
+      kind: principal
+      namespace: organization
+      id: org/acme
+    role: "reports:read"
+
+  - tenant: sandbox
+    subject:
+      kind: principal
+      namespace: email
+      id: writer@example.test
+    role: "telemetry:write"
+
+  - tenant: sandbox
+    subject:
+      kind: group
+      namespace: role
+      id: telemetry-reader
+    role: "telemetry:read"
+
+data_sources:
+  tenant_source:
+    any_of:
+      - type: context_extension
+        key: tenant
+  method_source:
+    any_of:
+      - type: request_attribute
+        attribute: request.http.method
+  path_source:
+    any_of:
+      - type: request_attribute
+        attribute: request.url_path
+  jwt_payload_source:
+    any_of:
+      - type: dynamic_metadata
+        namespace: envoy.filters.http.jwt_authn
+        key: rhobs_authz

@@ -1,0 +1,14 @@
+[request_definition]
+r = sub, tenant, path, method
+
+[policy_definition]
+p = role, path, method
+
+[role_definition]
+g = _, _, _
+
+[policy_effect]
+e = some(where (p_eft == allow))
+
+[matchers]
+m = g(r.sub, p.role, r.tenant) && keyMatch3(r.path, p.path) && r.method == p.method
