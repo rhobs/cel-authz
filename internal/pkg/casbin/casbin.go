@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/csv"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 
@@ -11,10 +12,10 @@ import (
 )
 
 const casbinModel = `[request_definition]
-r = sub, tenant, path, method
+r = sub, tenant, role
 
 [policy_definition]
-p = role, path, method
+p = role
 
 [role_definition]
 g = _, _, _
@@ -23,7 +24,7 @@ g = _, _, _
 e = some(where (p_eft == allow))
 
 [matchers]
-m = g(r.sub, p.role, r.tenant) && keyMatch3(r.path, p.path) && r.method == p.method
+m = r.role == p.role && g(r.sub, p.role, r.tenant)
 `
 
 type casbinRule [4]string
@@ -34,24 +35,17 @@ func SubjectKey(s api.SubjectRef) string {
 	return "subject/" + url.PathEscape(s.Kind) + "/" + url.PathEscape(s.Namespace) + "/" + url.PathEscape(s.ID)
 }
 
-// Compile converts routes, groups, and grants into a model and CSV policy.
-// Group membership is copied into each granted tenant. Role mappings and data
-// sources remain for request processing; use SubjectKey for each extracted
-// subject passed as r.sub.
+// Compile converts role names, groups, and grants into a Casbin model and CSV
+// policy. Route matching, role mappings, and data sources remain outside Casbin.
+// Use SubjectKey for each extracted subject passed as r.sub.
 func Compile(config api.API) (modelConf, policyCSV []byte, err error) {
 	roles := make(map[string]struct{})
-	policies := make(map[casbinRule]struct{})
 	for _, resource := range config.Resources {
 		if err := resource.Valid(); err != nil {
 			return nil, nil, fmt.Errorf("resource %q: %w", resource.Name, err)
 		}
 		for _, role := range resource.Roles {
 			roles[role.Name] = struct{}{}
-			for _, path := range role.Paths {
-				for _, method := range path.Methods {
-					policies[casbinRule{"p", casbinRoleKey(role.Name), path.Path, method}] = struct{}{}
-				}
-			}
 		}
 	}
 
@@ -74,7 +68,7 @@ func Compile(config api.API) (modelConf, policyCSV []byte, err error) {
 				return nil, nil, fmt.Errorf("grant references unknown local group %q", grant.Subject.ID)
 			}
 		}
-		links[casbinRule{"g", SubjectKey(grant.Subject), casbinRoleKey(grant.Role), grant.Tenant}] = struct{}{}
+		links[casbinRule{"g", SubjectKey(grant.Subject), RoleKey(grant.Role), grant.Tenant}] = struct{}{}
 		tenants[grant.Tenant] = struct{}{}
 	}
 	for _, group := range config.Groups {
@@ -88,7 +82,12 @@ func Compile(config api.API) (modelConf, policyCSV []byte, err error) {
 
 	var output bytes.Buffer
 	writer := csv.NewWriter(&output)
-	for _, rule := range append(sortedRules(policies), sortedRules(links)...) {
+	for _, name := range slices.Sorted(maps.Keys(roles)) {
+		if err := writer.Write([]string{"p", RoleKey(name)}); err != nil {
+			return nil, nil, fmt.Errorf("write Casbin policy: %w", err)
+		}
+	}
+	for _, rule := range sortedRules(links) {
 		if err := writer.Write(rule[:]); err != nil {
 			return nil, nil, fmt.Errorf("write Casbin policy: %w", err)
 		}
@@ -100,7 +99,8 @@ func Compile(config api.API) (modelConf, policyCSV []byte, err error) {
 	return []byte(casbinModel), output.Bytes(), nil
 }
 
-func casbinRoleKey(name string) string {
+// RoleKey returns the role key used as r.role in the generated model.
+func RoleKey(name string) string {
 	return "role/" + url.PathEscape(name)
 }
 

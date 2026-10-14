@@ -1,8 +1,6 @@
-p,role/reports:read,/api/v1/reports,GET
-p,role/telemetry:read,/api/v1/telemetry,GET
-p,role/telemetry:read,/api/v1/telemetry/{id},GET
-p,role/telemetry:read,/api/v1/telemetry/{id},HEAD
-p,role/telemetry:write,/api/v1/telemetry,POST
+p,role/reports:read
+p,role/telemetry:read
+p,role/telemetry:write
 g,subject/group/local/operators,role/telemetry:read,prod
 g,subject/group/local/viewers,subject/group/local/operators,prod
 g,subject/group/local/viewers,subject/group/local/operators,sandbox

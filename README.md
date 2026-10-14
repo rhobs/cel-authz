@@ -6,7 +6,7 @@ This is a Go scaffold for Envoy's v3 external authorization gRPC service. Every 
 
 [example.api.yaml](example.api.yaml) groups upstream paths and HTTP methods under the read and write roles for metrics, logs, traces, alerts, and silences. Each role names the paths and methods that require it; a path can appear under both roles with different methods. The paths are illustrative, and `{id}` represents one resource identifier. Envoy includes the upstream path and method in its `CheckRequest`.
 
-The `pkg/api` package defines the YAML API types. Call `API.Valid()` after decoding to check fields, role and local group references, and group cycles. `internal/pkg/casbin` converts resources, groups, and grants into a tenant-aware Casbin model and CSV policy. The model matches route patterns with `keyMatch3`; claim mappings and data sources remain request-time concerns. The service does not load the generated files yet.
+The `pkg/api` package defines the YAML API types. Call `API.Valid()` after decoding to check fields, role and local group references, and group cycles. `internal/pkg/casbin.Compile` converts role names, groups, and grants into a tenant-aware Casbin model and CSV policy. Its request is `Enforce(SubjectKey(subject), tenant, RoleKey(requiredRole))`. Resolving a path and method to a required role, along with claim mappings and data sources, remains request-time work outside Casbin. The service does not load or enforce the compiled policy yet.
 
 ## Run
 

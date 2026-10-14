@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"flag"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	casbinv2 "github.com/casbin/casbin/v2"
 	"gopkg.in/yaml.v3"
 
 	"rhobs-authz-new/pkg/api"
@@ -96,6 +98,77 @@ func TestSubjectKeySeparatesComponents(t *testing.T) {
 	}
 	if keys[0] == keys[1] || keys[0] == keys[2] || keys[1] == keys[2] {
 		t.Errorf("subject keys are not distinct: %v", keys)
+	}
+}
+
+func TestCompiledPolicyEnforcesRoles(t *testing.T) {
+	model, policy, err := Compile(loadCasbinFixture(t))
+	if err != nil {
+		t.Fatalf("compile API: %v", err)
+	}
+	dir := t.TempDir()
+	modelPath := filepath.Join(dir, "model.conf")
+	policyPath := filepath.Join(dir, "policy.csv")
+	if err := os.WriteFile(modelPath, model, 0o600); err != nil {
+		t.Fatalf("write model: %v", err)
+	}
+	if err := os.WriteFile(policyPath, policy, 0o600); err != nil {
+		t.Fatalf("write policy: %v", err)
+	}
+	enforcer, err := casbinv2.NewEnforcer(modelPath, policyPath)
+	if err != nil {
+		t.Fatalf("load compiled Casbin policy: %v", err)
+	}
+	tests := []struct {
+		name    string
+		subject api.SubjectRef
+		tenant  string
+		role    string
+		want    bool
+	}{
+		{
+			name: "nested group in prod", subject: api.SubjectRef{Kind: "principal", Namespace: "email", ID: "reader@example.test"},
+			tenant: "prod", role: "telemetry:read", want: true,
+		},
+		{
+			name: "direct group member in prod", subject: api.SubjectRef{Kind: "principal", Namespace: "user", ID: "u123"},
+			tenant: "prod", role: "telemetry:read", want: true,
+		},
+		{
+			name: "tenant isolation", subject: api.SubjectRef{Kind: "principal", Namespace: "user", ID: "u123"},
+			tenant: "sandbox", role: "telemetry:read",
+		},
+		{
+			name: "external group grant", subject: api.SubjectRef{Kind: "group", Namespace: "role", ID: "telemetry-reader"},
+			tenant: "sandbox", role: "telemetry:read", want: true,
+		},
+		{
+			name: "escaped organization ID", subject: api.SubjectRef{Kind: "principal", Namespace: "organization", ID: "org/acme"},
+			tenant: "prod", role: "reports:read", want: true,
+		},
+		{
+			name: "write grant", subject: api.SubjectRef{Kind: "principal", Namespace: "email", ID: "writer@example.test"},
+			tenant: "sandbox", role: "telemetry:write", want: true,
+		},
+		{
+			name: "role isolation", subject: api.SubjectRef{Kind: "principal", Namespace: "user", ID: "u123"},
+			tenant: "prod", role: "telemetry:write",
+		},
+		{
+			name: "unknown role", subject: api.SubjectRef{Kind: "principal", Namespace: "user", ID: "u123"},
+			tenant: "prod", role: "missing:read",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := enforcer.Enforce(SubjectKey(test.subject), test.tenant, RoleKey(test.role))
+			if err != nil {
+				t.Fatalf("enforce %q: %v", test.role, err)
+			}
+			if got != test.want {
+				t.Errorf("Enforce(%v, %q, %q) = %t, want %t", test.subject, test.tenant, test.role, got, test.want)
+			}
+		})
 	}
 }
 
