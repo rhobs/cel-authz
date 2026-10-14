@@ -1,0 +1,147 @@
+resources:
+  - name: metrics
+    roles:
+      read:
+        name: "metrics:read"
+        paths:
+          - path: /api/v1/metrics/query
+            methods: [GET, HEAD]
+          - path: /api/v1/metrics/{id}
+            methods: [GET]
+      write:
+        name: "metrics:write"
+        paths:
+          - path: /api/v1/metrics/query
+            methods: [POST]
+
+  - name: logs
+    roles:
+      read:
+        name: "logs:read"
+        paths:
+          - path: /api/v1/logs/{id}
+            methods: [GET]
+      write:
+        name: "logs:write"
+
+role_mappings:
+  - type: jwt
+    name: primary
+    issuer: https://idp.example.test/
+    subjects:
+      - kind: principal
+        namespace: organization
+        claim: organization_id
+      - kind: principal
+        namespace: user
+        claim: user_id
+      - kind: principal
+        namespace: email
+        claim: email
+        when:
+          claim: email_verified
+          equals: true
+      - kind: group
+        namespace: role
+        claim: [realm_access, roles]
+        many: true
+
+  - type: jwt
+    name: partner
+    issuer: https://partner.example.test/
+    subjects:
+      - kind: principal
+        namespace: partner
+        claim: account_id
+
+groups:
+  - name: viewers
+    namespace: local
+    members:
+      - kind: group
+        namespace: role
+        id: logs-reader
+
+  - name: operators
+    namespace: local
+    members:
+      - kind: group
+        namespace: local
+        id: viewers
+      - kind: principal
+        namespace: user
+        id: u123
+
+grants:
+  - tenant: prod-west
+    subject:
+      kind: principal
+      namespace: organization
+      id: org/acme
+    role: "metrics:read"
+
+  - tenant: prod-west
+    subject:
+      kind: group
+      namespace: role
+      id: metrics-writer
+    role: "metrics:write"
+
+  - tenant: prod-west
+    subject:
+      kind: group
+      namespace: local
+      id: operators
+    role: "logs:read"
+
+  - tenant: prod-west
+    subject:
+      kind: principal
+      namespace: user
+      id: direct-user
+    role: "logs:write"
+
+  - tenant: prod-west
+    subject:
+      kind: principal
+      namespace: email
+      id: reader@example.test
+    role: "metrics:read"
+
+  - tenant: prod-west
+    subject:
+      kind: principal
+      namespace: partner
+      id: partner-account
+    role: "metrics:read"
+
+  - tenant: sandbox
+    subject:
+      kind: principal
+      namespace: organization
+      id: org/acme
+    role: "metrics:write"
+
+data_sources:
+  tenant_source:
+    any_of:
+      - type: context_extension
+        key: tenant
+      - type: dynamic_metadata
+        namespace: authz.test
+        key: tenant
+  jwt_payload_source:
+    any_of:
+      - type: context_extension
+        key: jwt_payload
+      - type: dynamic_metadata
+        namespace: envoy.filters.http.jwt_authn
+        key: rhobs_authz
+  resource_source:
+    any_of:
+      - type: context_extension
+        key: resource
+  action_source:
+    any_of:
+      - type: context_extension
+        key: action
