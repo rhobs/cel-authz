@@ -1,8 +1,8 @@
 # rhobs-authz-new
 
 This project is a Go service for Envoy v3 external authorization over gRPC.
-At present, every `Check` request returns an allow decision. The service
-does not enforce an authorization policy yet.
+Each `Check` request uses the API mapping and Casbin policy to decide
+whether to allow access.
 
 ## Example API mapping
 
@@ -25,8 +25,9 @@ Enforce(SubjectKey(subject), tenant, RoleKey(requiredRole))
 
 `internal/pkg/authz.ResolveInputs` gets the tenant, required role key,
 and subject keys from a `CheckRequest`. It uses the configured data
-sources and JWT claim mappings. The `Check` handler does not use the
-enforcer yet. It allows every request.
+sources and JWT claim mappings. The `Check` handler checks each subject
+against the policy in memory. It allows the request when one subject has
+the required role in the tenant.
 
 For a direct gRPC query, supply a tenant and JWT payload through the
 configured sources. Set these `CheckRequest` context extensions:
@@ -64,6 +65,18 @@ that contains a JSON object. Envoy must verify the JWT before it sends
 the claims.
 The `iss` claim must match a configured role mapping issuer exactly.
 
+## Check results
+
+An allowed check returns status `OK` and an `OkResponse`. If no subject
+has the required role, the check returns `PermissionDenied` and tells
+Envoy to send HTTP 403 with `Access denied` in the body.
+
+Missing or invalid inputs also cause an HTTP 403 response. The body says
+`Invalid authorization context`. If the policy engine cannot evaluate
+a check, Envoy sends HTTP 403 with `Access denied`. The trace
+records the specific error. Denied responses include an
+`x-rhobs-authz-trace-id` header when a trace ID is available.
+
 ## Run
 
 Go 1.26 and Make are required.
@@ -80,7 +93,8 @@ The gRPC service listens on `:9000`. The HTTP server listens on
 - `/readyz`: Returns HTTP 200 while the gRPC server runs. Otherwise,
   it returns HTTP 503.
 - `/metrics`: Exposes Prometheus metrics, including
-  `ext_authz_checks_total{decision="allow"}` and
+  `ext_authz_checks_total{decision="allow"}`,
+  `ext_authz_checks_total{decision="deny"}`, and
   `ext_authz_check_duration_seconds`.
 
 Set the `-api-config` flag. The server reads the file once at startup.
@@ -103,10 +117,9 @@ Use these flags to change the listen addresses and tracing settings:
 
 ## Tracing
 
-Each `Check` creates an `ext_authz.Check` span. The service reads trace
-context from incoming gRPC metadata. If Envoy includes HTTP headers
-in the `CheckRequest`, the service reads trace context from them too.
-It exports spans over OTLP gRPC.
+Enable tracing in Envoy's HTTP connection manager and use its
+OpenTelemetry tracer. Envoy sends W3C trace context in the `ext_authz`
+gRPC metadata. The service sends spans to an OTLP gRPC collector.
 
 To use a local collector without TLS, run:
 
@@ -116,8 +129,8 @@ To use a local collector without TLS, run:
 ```
 
 The collector connection uses TLS unless you set `-otlp-insecure`.
-The default sampler records all checks. A missing collector does not
-affect authorization checks or readiness.
+Use `-trace-sample-ratio` to control sampling for new traces. A missing
+collector does not affect authorization checks or readiness.
 
 ## Envoy and Kubernetes
 
@@ -130,6 +143,7 @@ name: envoy.filters.http.ext_authz
 typed_config:
   "@type": >-
     type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
+  failure_mode_allow: false
   grpc_service:
     envoy_grpc:
       cluster_name: rhobs-authz
