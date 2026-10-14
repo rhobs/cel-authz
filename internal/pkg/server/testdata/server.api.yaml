@@ -7,6 +7,15 @@ resources:
           - path: /api/v1/metrics/query
             methods: [GET]
 
+role_mappings:
+  - type: jwt
+    name: primary
+    issuer: https://idp.example.test/
+    subjects:
+      - kind: principal
+        namespace: organization
+        claim: organization_id
+
 grants:
   - tenant: prod-west
     subject:

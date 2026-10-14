@@ -23,29 +23,34 @@ type ResolvedInputs struct {
 
 // ResolveInputs maps a CheckRequest and a validated API config to ResolvedInputs.
 func ResolveInputs(config api.API, request *authv3.CheckRequest) (ResolvedInputs, error) {
+	inputs, _, err := resolveInputsForCheck(config, request)
+	if err != nil {
+		return ResolvedInputs{}, err
+	}
+	return inputs, nil
+}
+
+func resolveInputsForCheck(config api.API, request *authv3.CheckRequest) (inputs ResolvedInputs, issuer string, err error) {
 	if request == nil {
-		return ResolvedInputs{}, errors.New("check request is nil")
+		return inputs, "", errors.New("check request is nil")
 	}
 	attributes := request.GetAttributes()
 
-	tenant, err := resolveStringSource(api.TenantSourceName, config.DataSources.TenantSource, attributes)
+	inputs.Tenant, err = resolveStringSource(api.TenantSourceName, config.DataSources.TenantSource, attributes)
 	if err != nil {
-		return ResolvedInputs{}, err
+		return inputs, "", err
 	}
-	roleKey, err := resolveRequestedRole(config, attributes)
+	inputs.RoleKey, err = resolveRequestedRole(config, attributes)
 	if err != nil {
-		return ResolvedInputs{}, err
+		return inputs, "", err
 	}
 	claims, err := resolveClaims(config.DataSources.JWTPayloadSource, attributes)
 	if err != nil {
-		return ResolvedInputs{}, err
+		return inputs, "", err
 	}
-	subjectKeys, err := resolveSubjects(config.RoleMappings, claims)
-	if err != nil {
-		return ResolvedInputs{}, err
-	}
-
-	return ResolvedInputs{Tenant: tenant, RoleKey: roleKey, SubjectKeys: subjectKeys}, nil
+	issuer, _ = claims["iss"].(string)
+	inputs.SubjectKeys, err = resolveSubjects(config.RoleMappings, claims)
+	return inputs, issuer, err
 }
 
 func resolveRequestedRole(config api.API, attributes *authv3.AttributeContext) (string, error) {

@@ -2,98 +2,400 @@ package authz
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
+	casbinv2 "github.com/casbin/casbin/v2"
 	authv3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
-	"go.opentelemetry.io/otel/sdk/trace"
+	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
+	"go.opentelemetry.io/otel/attribute"
+	otelcodes "go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 
+	"rhobs-authz-new/internal/pkg/casbin"
 	"rhobs-authz-new/internal/pkg/observability"
 	"rhobs-authz-new/pkg/api"
 )
 
 func TestCheckAllowsAndRecordsTelemetry(t *testing.T) {
-	exporter := tracetest.NewInMemoryExporter()
-	provider := trace.NewTracerProvider(trace.WithSyncer(exporter))
-	t.Cleanup(func() {
-		if err := provider.Shutdown(context.Background()); err != nil {
-			t.Errorf("shut down tracer: %v", err)
-		}
-	})
-
-	metrics := observability.NewMetrics()
-	service := NewService(api.API{}, nil, provider.Tracer("test"), observability.Propagators(), metrics)
+	config := loadInputsConfig(t)
+	service, exporter, metrics := newTracedService(t, config, compiledEnforcer(t, config))
 	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
 		"traceparent", "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01",
+		"tracestate", "vendor=state",
 	))
-	request := &authv3.CheckRequest{Attributes: &authv3.AttributeContext{
-		Request: &authv3.AttributeContext_Request{
-			Http: &authv3.AttributeContext_HttpRequest{Headers: map[string]string{
-				"Traceparent": "00-11111111111111111111111111111111-2222222222222222-01",
-			}},
-		},
-	}}
+	request := newInputRequest()
+	request.Attributes.Request.Http.Id = "request-42"
+	request.Attributes.Request.Http.Path = "/api/v1/telemetry/42?token=query-secret"
+	request.Attributes.Request.Http.Headers = map[string]string{
+		"Traceparent":   "00-11111111111111111111111111111111-2222222222222222-01",
+		"Authorization": "Bearer header-secret",
+	}
+	request.Attributes.ContextExtensions["jwt_payload"] = `{"iss":"https://idp.example.test/","organization_id":"org/acme","secret":"jwt-secret"}`
+
 	response, err := service.Check(ctx, request)
 	if err != nil {
 		t.Fatalf("Check() error = %v", err)
 	}
 	if response.GetStatus().GetCode() != int32(codes.OK) || response.GetOkResponse() == nil {
-		t.Fatalf("Check() response = %v, want an allow response", response)
+		t.Fatalf("Check() response = %v, want allow", response)
 	}
 
-	spans := exporter.GetSpans()
-	if len(spans) != 1 {
-		t.Fatalf("recorded %d spans, want 1", len(spans))
+	check := onlyCheckSpan(t, exporter)
+	if got := check.Parent.TraceID().String(); got != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" {
+		t.Errorf("parent trace ID = %q, want gRPC trace context", got)
 	}
-	if spans[0].Name != "ext_authz.Check" {
-		t.Errorf("span name = %q, want ext_authz.Check", spans[0].Name)
+	if got := check.Parent.SpanID().String(); got != "bbbbbbbbbbbbbbbb" {
+		t.Errorf("parent span ID = %q, want Envoy gRPC span", got)
 	}
-	if got := spans[0].Parent.TraceID().String(); got != "11111111111111111111111111111111" {
-		t.Errorf("parent trace ID = %q, want HTTP trace context", got)
+	if got := check.Parent.TraceState().Get("vendor"); got != "state" {
+		t.Errorf("parent tracestate = %q, want Envoy tracestate", got)
 	}
-	if len(spans[0].Attributes) != 1 || spans[0].Attributes[0].Key != "ext_authz.decision" || spans[0].Attributes[0].Value.AsString() != "allow" {
-		t.Errorf("span attributes = %v, want allow decision", spans[0].Attributes)
+	attrs := attributesByKey(check.Attributes)
+	wantAttrs := map[string]string{
+		"ext_authz.decision":   "allow",
+		"ext_authz.reason":     "matched_grant",
+		"ext_authz.tenant":     "prod",
+		"ext_authz.role":       casbin.RoleKey("telemetry:read"),
+		"ext_authz.jwt.issuer": "https://idp.example.test/",
+		"http.request.method":  "GET",
+		"url.path":             "/api/v1/telemetry/42",
+		"ext_authz.matched_subject": casbin.SubjectKey(api.SubjectRef{
+			Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme",
+		}),
+	}
+	if got, want := len(attrs), len(wantAttrs)+1; got != want {
+		t.Errorf("span has %d attributes, want %d: %v", got, want, attrs)
+	}
+	for key, want := range wantAttrs {
+		if got, exists := attrs[key]; !exists || got.AsString() != want {
+			t.Errorf("span attribute %q = %v, want %q", key, got, want)
+		}
+	}
+	if got := attrs["ext_authz.subject_keys"].AsStringSlice(); !slices.Equal(got, []string{casbin.SubjectKey(api.SubjectRef{
+		Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme",
+	})}) {
+		t.Errorf("subject keys = %v, want organization subject", got)
+	}
+	if len(check.Events) != 0 {
+		t.Errorf("allow span has unexpected events: %v", check.Events)
+	}
+	for _, secret := range []string{"header-secret", "jwt-secret", "query-secret"} {
+		if strings.Contains(fmt.Sprint(check), secret) {
+			t.Errorf("trace contains %q", secret)
+		}
 	}
 
-	recorder := httptest.NewRecorder()
-	metrics.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("metrics status = %d, want 200", recorder.Code)
+	metricText := scrapeMetrics(t, metrics)
+	if !strings.Contains(metricText, `ext_authz_checks_total{decision="allow"} 1`) {
+		t.Errorf("metrics are missing the allow counter: %s", metricText)
 	}
-	if !strings.Contains(recorder.Body.String(), `ext_authz_checks_total{decision="allow"} 1`) {
-		t.Errorf("metrics are missing the allow counter: %s", recorder.Body.String())
-	}
-	if !strings.Contains(recorder.Body.String(), "ext_authz_check_duration_seconds_count 1") {
-		t.Errorf("metrics are missing the check duration: %s", recorder.Body.String())
+	if !strings.Contains(metricText, "ext_authz_check_duration_seconds_count 1") {
+		t.Errorf("metrics are missing the check duration: %s", metricText)
 	}
 }
 
-func TestCheckUsesGRPCTraceContextWithoutHTTPHeaders(t *testing.T) {
+func TestCheckDirectResourceAction(t *testing.T) {
+	config := loadInputsConfig(t)
+	service, exporter, _ := newTracedService(t, config, compiledEnforcer(t, config))
+	request := newInputRequest()
+	request.Attributes.Request = nil
+	request.Attributes.ContextExtensions["resource"] = "telemetry"
+	request.Attributes.ContextExtensions["action"] = "read"
+	response, err := service.Check(context.Background(), request)
+	if err != nil || response.GetOkResponse() == nil {
+		t.Fatalf("Check() = %v, %v, want allow", response, err)
+	}
+	attrs := attributesByKey(onlyCheckSpan(t, exporter).Attributes)
+	if got, want := attrs["ext_authz.role"].AsString(), casbin.RoleKey("telemetry:read"); got != want {
+		t.Errorf("span role = %q, want %q", got, want)
+	}
+}
+
+func TestCheckAllowsLaterSubject(t *testing.T) {
+	config := loadInputsConfig(t)
+	service, exporter, _ := newTracedService(t, config, compiledEnforcer(t, config))
+	request := newInputRequest()
+	request.Attributes.ContextExtensions["jwt_payload"] = `{"iss":"https://idp.example.test/","email":"ungranted@example.test","email_verified":true,"realm_access":{"roles":["telemetry-reader"]},"private_claim":"jwt-secret"}`
+	response, err := service.Check(context.Background(), request)
+	if err != nil || response.GetOkResponse() == nil {
+		t.Fatalf("Check() = %v, %v, want allow", response, err)
+	}
+	check := onlyCheckSpan(t, exporter)
+	attrs := attributesByKey(check.Attributes)
+	if got := attrs["ext_authz.matched_subject"].AsString(); got != casbin.SubjectKey(api.SubjectRef{
+		Kind: api.SubjectKindGroup, Namespace: "role", ID: "telemetry-reader",
+	}) {
+		t.Errorf("matched subject = %q, want telemetry-reader group", got)
+	}
+	wantSubjects := []string{
+		casbin.SubjectKey(api.SubjectRef{Kind: api.SubjectKindPrincipal, Namespace: "email", ID: "ungranted@example.test"}),
+		casbin.SubjectKey(api.SubjectRef{Kind: api.SubjectKindGroup, Namespace: "role", ID: "telemetry-reader"}),
+	}
+	if got := attrs["ext_authz.subject_keys"].AsStringSlice(); !slices.Equal(got, wantSubjects) {
+		t.Errorf("subject keys = %v, want %v", got, wantSubjects)
+	}
+	if strings.Contains(fmt.Sprint(check), "jwt-secret") {
+		t.Error("trace contains raw JWT claim")
+	}
+}
+
+func TestCheckDeniesInvalidInputsAndMissingGrants(t *testing.T) {
+	tests := []struct {
+		name      string
+		request   func() *authv3.CheckRequest
+		body      string
+		reason    string
+		wantError string
+	}{
+		{
+			name: "no grant",
+			request: func() *authv3.CheckRequest {
+				request := newInputRequest()
+				request.Attributes.ContextExtensions["tenant"] = "other"
+				return request
+			},
+			body: "Access denied", reason: "no_grant",
+		},
+		{
+			name: "missing tenant",
+			request: func() *authv3.CheckRequest {
+				request := newInputRequest()
+				delete(request.Attributes.ContextExtensions, "tenant")
+				return request
+			},
+			body: "Invalid authorization context", reason: "invalid_context", wantError: "tenant_source: no non-empty source",
+		},
+		{
+			name: "missing JWT",
+			request: func() *authv3.CheckRequest {
+				request := newInputRequest()
+				delete(request.Attributes.ContextExtensions, "jwt_payload")
+				return request
+			},
+			body: "Invalid authorization context", reason: "invalid_context", wantError: "jwt_payload_source: no non-empty source",
+		},
+		{
+			name: "no usable subject",
+			request: func() *authv3.CheckRequest {
+				request := newInputRequest()
+				request.Attributes.ContextExtensions["jwt_payload"] = `{"iss":"https://idp.example.test/","email":"reader@example.test","email_verified":false}`
+				return request
+			},
+			body: "Invalid authorization context", reason: "invalid_context", wantError: "jwt_payload_source: no usable subjects",
+		},
+		{
+			name: "unknown route",
+			request: func() *authv3.CheckRequest {
+				request := newInputRequest()
+				request.Attributes.Request.Http.Path = "/unknown"
+				return request
+			},
+			body: "Invalid authorization context", reason: "invalid_context", wantError: "no role matches method and path",
+		},
+		{
+			name: "incomplete direct check",
+			request: func() *authv3.CheckRequest {
+				request := newInputRequest()
+				request.Attributes.ContextExtensions["resource"] = "telemetry"
+				return request
+			},
+			body: "Invalid authorization context", reason: "invalid_context", wantError: "resource and action must both be provided",
+		},
+		{
+			name:      "nil request",
+			request:   func() *authv3.CheckRequest { return nil },
+			body:      "Invalid authorization context",
+			reason:    "invalid_context",
+			wantError: "check request is nil",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			config := loadInputsConfig(t)
+			service, exporter, metrics := newTracedService(t, config, compiledEnforcer(t, config))
+			response, err := service.Check(context.Background(), test.request())
+			if err != nil {
+				t.Fatalf("Check() error = %v", err)
+			}
+			check := onlyCheckSpan(t, exporter)
+			expectDenied(t, response, check, test.body, test.reason)
+			if test.wantError != "" {
+				expectTraceError(t, check, test.wantError)
+			} else if check.Status.Code == otelcodes.Error || len(check.Events) != 0 {
+				t.Errorf("ordinary deny has an error: %v, %v", check.Status, check.Events)
+			}
+			if test.name == "no grant" {
+				attrs := attributesByKey(check.Attributes)
+				if got := attrs["ext_authz.tenant"].AsString(); got != "other" {
+					t.Errorf("span tenant = %q, want other", got)
+				}
+				wantSubject := casbin.SubjectKey(api.SubjectRef{
+					Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme",
+				})
+				if got := attrs["ext_authz.subject_keys"].AsStringSlice(); !slices.Equal(got, []string{wantSubject}) {
+					t.Errorf("subject keys = %v, want %q", got, wantSubject)
+				}
+			}
+			if test.name == "no usable subject" {
+				attrs := attributesByKey(check.Attributes)
+				for key, want := range map[string]string{
+					"ext_authz.tenant":     "prod",
+					"ext_authz.role":       casbin.RoleKey("telemetry:read"),
+					"ext_authz.jwt.issuer": "https://idp.example.test/",
+				} {
+					if got := attrs[key].AsString(); got != want {
+						t.Errorf("span attribute %q = %q, want %q", key, got, want)
+					}
+				}
+				if _, exists := attrs["ext_authz.subject_keys"]; exists {
+					t.Error("trace has subject keys when none were resolved")
+				}
+			}
+			if metricText := scrapeMetrics(t, metrics); !strings.Contains(metricText, `ext_authz_checks_total{decision="deny"} 1`) {
+				t.Errorf("metrics are missing the deny counter: %s", metricText)
+			}
+		})
+	}
+}
+
+func TestCheckEnforcerErrorHardStops(t *testing.T) {
+	config := loadInputsConfig(t)
+	enforcer := &failingEnforcer{}
+	service, exporter, _ := newTracedService(t, config, enforcer)
+	request := newInputRequest()
+	request.Attributes.ContextExtensions["jwt_payload"] = `{"iss":"https://idp.example.test/","organization_id":"org/acme","email":"reader@example.test","email_verified":true}`
+	response, err := service.Check(context.Background(), request)
+	if err != nil {
+		t.Fatalf("Check() error = %v", err)
+	}
+	check := onlyCheckSpan(t, exporter)
+	expectDenied(t, response, check, "Access denied", "evaluation_error")
+	if enforcer.calls != 1 {
+		t.Errorf("enforcer calls = %d, want 1", enforcer.calls)
+	}
+	expectTraceError(t, check, "policy matcher failed")
+	if got := attributesByKey(check.Attributes)["ext_authz.error_subject"].AsString(); got != casbin.SubjectKey(api.SubjectRef{
+		Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme",
+	}) {
+		t.Errorf("error subject = %q, want organization subject", got)
+	}
+
+	service, exporter, _ = newTracedService(t, config, nil)
+	response, err = service.Check(context.Background(), newInputRequest())
+	if err != nil {
+		t.Fatalf("Check() without enforcer error = %v", err)
+	}
+	check = onlyCheckSpan(t, exporter)
+	expectDenied(t, response, check, "Access denied", "evaluation_error")
+	expectTraceError(t, check, "policy enforcer is not configured")
+}
+
+type failingEnforcer struct {
+	calls int
+}
+
+func (e *failingEnforcer) Enforce(...any) (bool, error) {
+	e.calls++
+	return false, errors.New("policy matcher failed")
+}
+
+func newTracedService(t *testing.T, config api.API, enforcer policyEnforcer) (*Service, *tracetest.InMemoryExporter, *observability.Metrics) {
+	t.Helper()
 	exporter := tracetest.NewInMemoryExporter()
-	provider := trace.NewTracerProvider(trace.WithSyncer(exporter))
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
 	t.Cleanup(func() {
 		if err := provider.Shutdown(context.Background()); err != nil {
 			t.Errorf("shut down tracer: %v", err)
 		}
 	})
+	metrics := observability.NewMetrics()
+	return NewService(config, enforcer, provider.Tracer("test"), metrics), exporter, metrics
+}
 
-	service := NewService(api.API{}, nil, provider.Tracer("test"), observability.Propagators(), observability.NewMetrics())
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
-		"traceparent", "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01",
-	))
-	if _, err := service.Check(ctx, &authv3.CheckRequest{}); err != nil {
-		t.Fatalf("Check() error = %v", err)
+func compiledEnforcer(t *testing.T, config api.API) *casbinv2.Enforcer {
+	t.Helper()
+	model, policy, err := casbin.Compile(config)
+	if err != nil {
+		t.Fatalf("compile policy: %v", err)
 	}
+	enforcer, err := casbin.NewEnforcer(model, policy)
+	if err != nil {
+		t.Fatalf("load policy: %v", err)
+	}
+	return enforcer
+}
+
+func onlyCheckSpan(t *testing.T, exporter *tracetest.InMemoryExporter) tracetest.SpanStub {
+	t.Helper()
 	spans := exporter.GetSpans()
-	if len(spans) != 1 {
-		t.Fatalf("recorded %d spans, want 1", len(spans))
+	if len(spans) != 1 || spans[0].Name != "ext_authz.Check" {
+		t.Fatalf("recorded spans = %v, want one ext_authz.Check span", spans)
 	}
-	if got := spans[0].Parent.TraceID().String(); got != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" {
-		t.Errorf("parent trace ID = %q, want gRPC trace context", got)
+	return spans[0]
+}
+
+func attributesByKey(attrs []attribute.KeyValue) map[string]attribute.Value {
+	byKey := make(map[string]attribute.Value, len(attrs))
+	for _, attr := range attrs {
+		byKey[string(attr.Key)] = attr.Value
 	}
+	return byKey
+}
+
+func expectDenied(t *testing.T, response *authv3.CheckResponse, check tracetest.SpanStub, body, reason string) {
+	t.Helper()
+	if response.GetStatus().GetCode() != int32(codes.PermissionDenied) || response.GetDeniedResponse() == nil || response.GetErrorResponse() != nil {
+		t.Fatalf("Check() response = %v, want a normal deny", response)
+	}
+	denied := response.GetDeniedResponse()
+	if denied.GetStatus().GetCode() != typev3.StatusCode_Forbidden || denied.GetBody() != body {
+		t.Errorf("denied response = %v, want 403 with %q", denied, body)
+	}
+	if got := attributesByKey(check.Attributes)["ext_authz.reason"].AsString(); got != reason {
+		t.Errorf("span reason = %q, want %q", got, reason)
+	}
+	if got := attributesByKey(check.Attributes)["ext_authz.decision"].AsString(); got != "deny" {
+		t.Errorf("span decision = %q, want deny", got)
+	}
+	var traceID string
+	for _, header := range denied.GetHeaders() {
+		if header.GetHeader().GetKey() == traceIDHeader {
+			traceID = header.GetHeader().GetValue()
+		}
+	}
+	if traceID != check.SpanContext.TraceID().String() {
+		t.Errorf("trace ID header = %q, want %q", traceID, check.SpanContext.TraceID())
+	}
+}
+
+func expectTraceError(t *testing.T, check tracetest.SpanStub, message string) {
+	t.Helper()
+	if check.Status.Code != otelcodes.Error {
+		t.Errorf("span status = %v, want error", check.Status)
+	}
+	if len(check.Events) != 1 || check.Events[0].Name != "exception" {
+		t.Fatalf("span events = %v, want one error event", check.Events)
+	}
+	if got := attributesByKey(check.Events[0].Attributes)["exception.message"].AsString(); !strings.Contains(got, message) {
+		t.Errorf("trace error = %q, want %q", got, message)
+	}
+}
+
+func scrapeMetrics(t *testing.T, metrics *observability.Metrics) string {
+	t.Helper()
+	recorder := httptest.NewRecorder()
+	metrics.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("metrics status = %d, want 200", recorder.Code)
+	}
+	return recorder.Body.String()
 }

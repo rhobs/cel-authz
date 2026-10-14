@@ -166,7 +166,7 @@ func serve(ctx context.Context, grpcListener, httpListener net.Listener, traceCo
 func newApp(provider trace.TracerProvider, metrics *observability.Metrics, authorization authorizationConfig) *app {
 	application := &app{grpcServer: grpc.NewServer()}
 	authv3.RegisterAuthorizationServer(application.grpcServer,
-		authz.NewService(authorization.api, authorization.enforcer, provider.Tracer("rhobs-authz/authz"), observability.Propagators(), metrics),
+		authz.NewService(authorization.api, authorization.enforcer, provider.Tracer("rhobs-authz/authz"), metrics),
 	)
 
 	mux := http.NewServeMux()
