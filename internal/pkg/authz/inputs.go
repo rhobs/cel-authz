@@ -61,17 +61,6 @@ func resolveRequestedRole(config api.API, attributes *authv3.AttributeContext) (
 		if resourceValue == nil || actionValue == nil {
 			return "", errors.New("resource and action must both be provided for a direct check")
 		}
-		methodValue, _, err := selectConfiguredSource(api.MethodSourceName, config.DataSources.MethodSource, attributes)
-		if err != nil {
-			return "", err
-		}
-		pathValue, _, err := selectConfiguredSource(api.PathSourceName, config.DataSources.PathSource, attributes)
-		if err != nil {
-			return "", err
-		}
-		if methodValue != nil || pathValue != nil {
-			return "", errors.New("resource/action and method/path inputs are mutually exclusive")
-		}
 		resource, err := stringSourceValue(api.ResourceSourceName, resourceValue, resourceIndex)
 		if err != nil {
 			return "", err
@@ -82,16 +71,20 @@ func resolveRequestedRole(config api.API, attributes *authv3.AttributeContext) (
 		}
 		return resolveResourceActionRole(config.Resources, resource, action)
 	}
-	if config.DataSources.MethodSource == nil || config.DataSources.PathSource == nil {
-		return "", errors.New("resource and action must both be provided for a direct check")
+	httpRequest := attributes.GetRequest().GetHttp()
+	method := httpRequest.GetMethod()
+	if method == "" {
+		return "", errors.New("request.http.method: must not be empty")
 	}
-	method, err := resolveStringSource(api.MethodSourceName, *config.DataSources.MethodSource, attributes)
-	if err != nil {
-		return "", err
+	if strings.TrimSpace(method) != method {
+		return "", errors.New("request.http.method: must not have surrounding whitespace")
 	}
-	path, err := resolveStringSource(api.PathSourceName, *config.DataSources.PathSource, attributes)
-	if err != nil {
-		return "", err
+	path := httpRequest.GetPath()
+	if path == "" {
+		return "", errors.New("request.http.path: must not be empty")
+	}
+	if strings.TrimSpace(path) != path {
+		return "", errors.New("request.http.path: must not have surrounding whitespace")
 	}
 	return resolveRole(config.Resources, method, path)
 }
@@ -242,7 +235,7 @@ func emptySourceValue(value *structpb.Value) bool {
 func resolveRole(resources []api.Resource, method, path string) (string, error) {
 	path = urlPath(path)
 	if !strings.HasPrefix(path, "/") {
-		return "", errors.New(api.PathSourceName + ": path must start with /")
+		return "", errors.New("request.http.path: path must start with /")
 	}
 
 	var requiredRole string

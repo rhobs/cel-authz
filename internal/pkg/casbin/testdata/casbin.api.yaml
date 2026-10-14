@@ -99,14 +99,6 @@ data_sources:
     any_of:
       - type: context_extension
         key: tenant
-  method_source:
-    any_of:
-      - type: request_attribute
-        attribute: request.http.method
-  path_source:
-    any_of:
-      - type: request_attribute
-        attribute: request.url_path
   jwt_payload_source:
     any_of:
       - type: dynamic_metadata

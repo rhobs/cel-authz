@@ -134,15 +134,12 @@ const (
 	SubjectKindGroup = "group"
 )
 
-// DataSources selects where request values and the JWT payload are read from.
-// TenantSource and JWTPayloadSource are required. MethodSource and PathSource
-// form one optional pair; ResourceSource and ActionSource form another.
-// At least one pair is required.
+// DataSources selects where tenant, JWT payload, and optional direct role
+// inputs are read from. ResourceSource and ActionSource are configured together.
+// HTTP method and path are read directly from the CheckRequest when needed.
 type DataSources struct {
 	TenantSource     SourceList  `yaml:"tenant_source"`
 	JWTPayloadSource SourceList  `yaml:"jwt_payload_source"`
-	MethodSource     *SourceList `yaml:"method_source,omitempty"`
-	PathSource       *SourceList `yaml:"path_source,omitempty"`
 	ResourceSource   *SourceList `yaml:"resource_source,omitempty"`
 	ActionSource     *SourceList `yaml:"action_source,omitempty"`
 }
@@ -154,10 +151,6 @@ const (
 	ResourceSourceName = "resource_source"
 	// ActionSourceName is the YAML key for the action source.
 	ActionSourceName = "action_source"
-	// MethodSourceName is the YAML key for the method source.
-	MethodSourceName = "method_source"
-	// PathSourceName is the YAML key for the path source.
-	PathSourceName = "path_source"
 	// JWTPayloadSourceName is the YAML key for the JWT payload source.
 	JWTPayloadSourceName = "jwt_payload_source"
 )

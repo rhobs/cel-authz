@@ -195,18 +195,14 @@ grants:
       id: my-custom-trace-access-group
     role: "traces:read"
 
-# data_sources define how to extract request, tenant, and subject information.
+# data_sources define how to extract tenant and subject information.
 # Each any_of list is checked in order; the first non-empty value is used.
 # Required inputs fail resolution if every source is missing or empty.
 # Tenant and JWT payload sources are always required.
-# Method and path sources are configured together for proxied checks.
-# Resource and action sources are configured together for direct checks.
-# Configure at least one source pair. Both pairs can be configured.
-# A direct check supplies both values without method or path; proxied traffic
-# supplies method and path without resource or action.
-# Unconfigured request fields are ignored.
-# request_attribute uses CheckRequest fields or derived request values.
-# request.url_path is request.http.path without its query string.
+# Resource and action sources are optional, but must be configured together.
+# When both values are present, they select the role directly. Otherwise,
+# the resolver matches the method and path in the CheckRequest to a role.
+# The query string is removed before matching the path.
 # dynamic_metadata reads metadata_context.
 data_sources:
   tenant_source:
@@ -228,15 +224,3 @@ data_sources:
     any_of:
       - type: context_extension
         key: action
-  method_source:
-    any_of:
-      - type: request_attribute
-        attribute: request.http.method
-      - type: context_extension
-        key: method
-  path_source:
-    any_of:
-      - type: request_attribute
-        attribute: request.url_path
-      - type: context_extension
-        key: path

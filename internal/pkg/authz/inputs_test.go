@@ -47,9 +47,10 @@ func TestResolveInputsUsesFallbackSourcesAndCompiledPolicy(t *testing.T) {
 	request := &authv3.CheckRequest{Attributes: &authv3.AttributeContext{
 		ContextExtensions: map[string]string{
 			"tenant": "",
-			"method": "GET",
-			"path":   "/api/v1/telemetry/42?view=full",
 		},
+		Request: &authv3.AttributeContext_Request{Http: &authv3.AttributeContext_HttpRequest{
+			Method: "GET", Path: "/api/v1/telemetry/42?view=full",
+		}},
 		MetadataContext: &corev3.Metadata{FilterMetadata: map[string]*structpb.Struct{
 			"authz.test": mustStruct(t, map[string]any{"tenant": "prod"}),
 			"envoy.filters.http.jwt_authn": mustStruct(t, map[string]any{
@@ -126,19 +127,32 @@ func TestResolveInputsDirectResourceAction(t *testing.T) {
 	}
 }
 
+func TestResolveInputsPrefersDirectResourceActionOverHTTP(t *testing.T) {
+	config := loadInputsConfig(t)
+	request := newInputRequest()
+	request.Attributes.ContextExtensions["resource"] = "telemetry"
+	request.Attributes.ContextExtensions["action"] = "write"
+
+	inputs, err := ResolveInputs(config, request)
+	if err != nil {
+		t.Fatalf("ResolveInputs() error = %v", err)
+	}
+	assertInputs(t, inputs, "prod", "telemetry:write", []api.SubjectRef{
+		{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
+	})
+}
+
 func TestResolveInputsDirectRequiresJWT(t *testing.T) {
 	for _, test := range []struct {
-		name       string
-		directOnly bool
+		name         string
+		withoutPaths bool
 	}{
-		{name: "direct only", directOnly: true},
-		{name: "both pairs"},
+		{name: "with paths"},
+		{name: "without paths", withoutPaths: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config := loadInputsConfig(t)
-			if test.directOnly {
-				config.DataSources.MethodSource = nil
-				config.DataSources.PathSource = nil
+			if test.withoutPaths {
 				for action, role := range config.Resources[0].Roles {
 					role.Paths = nil
 					config.Resources[0].Roles[action] = role
@@ -159,9 +173,9 @@ func TestResolveInputsDirectRequiresJWT(t *testing.T) {
 			assertInputs(t, inputs, "prod", "telemetry:read", []api.SubjectRef{
 				{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
 			})
-			if test.directOnly {
+			if test.withoutPaths {
 				if _, _, err := casbin.Compile(config); err != nil {
-					t.Fatalf("compile direct-only config: %v", err)
+					t.Fatalf("compile config without paths: %v", err)
 				}
 			}
 			delete(request.Attributes.ContextExtensions, "jwt_payload")
@@ -184,11 +198,11 @@ func TestResolveInputsDirectRequiresJWT(t *testing.T) {
 			if _, err := ResolveInputs(config, request); err == nil || !strings.Contains(err.Error(), "tenant_source: no non-empty source") {
 				t.Fatalf("ResolveInputs() without tenant = %v", err)
 			}
-			if test.directOnly {
+			if test.withoutPaths {
 				request.Attributes.ContextExtensions["tenant"] = "prod"
 				delete(request.Attributes.ContextExtensions, "resource")
 				delete(request.Attributes.ContextExtensions, "action")
-				if _, err := ResolveInputs(config, request); err == nil || !strings.Contains(err.Error(), "resource and action must both be provided") {
+				if _, err := ResolveInputs(config, request); err == nil || !strings.Contains(err.Error(), "request.http.method: must not be empty") {
 					t.Fatalf("ResolveInputs() without resource/action = %v", err)
 				}
 			}
@@ -263,29 +277,6 @@ func TestResolveInputsRejectsInvalidDirectInputs(t *testing.T) {
 		{name: "action without resource", change: func(request *authv3.CheckRequest) {
 			request.Attributes.ContextExtensions["action"] = "read"
 		}, want: "resource and action must both be provided"},
-		{name: "mixed method and path", change: func(request *authv3.CheckRequest) {
-			request.Attributes.Request = &authv3.AttributeContext_Request{Http: &authv3.AttributeContext_HttpRequest{
-				Method: "GET", Path: "/api/v1/telemetry/42",
-			}}
-			request.Attributes.ContextExtensions["resource"] = "telemetry"
-			request.Attributes.ContextExtensions["action"] = "read"
-		}, want: "mutually exclusive"},
-		{name: "mixed method only", change: func(request *authv3.CheckRequest) {
-			request.Attributes.Request = &authv3.AttributeContext_Request{Http: &authv3.AttributeContext_HttpRequest{Method: "GET"}}
-			request.Attributes.ContextExtensions["resource"] = "telemetry"
-			request.Attributes.ContextExtensions["action"] = "read"
-		}, want: "mutually exclusive"},
-		{name: "mixed path only", change: func(request *authv3.CheckRequest) {
-			request.Attributes.Request = &authv3.AttributeContext_Request{Http: &authv3.AttributeContext_HttpRequest{Path: "/api/v1/telemetry/42"}}
-			request.Attributes.ContextExtensions["resource"] = "telemetry"
-			request.Attributes.ContextExtensions["action"] = "read"
-		}, want: "mutually exclusive"},
-		{name: "mixed configured fallback", change: func(request *authv3.CheckRequest) {
-			request.Attributes.ContextExtensions["resource"] = "telemetry"
-			request.Attributes.ContextExtensions["action"] = "read"
-			request.Attributes.ContextExtensions["method"] = "GET"
-			request.Attributes.ContextExtensions["path"] = "/api/v1/telemetry/42"
-		}, want: "mutually exclusive"},
 		{name: "unknown resource", change: func(request *authv3.CheckRequest) {
 			request.Attributes.ContextExtensions["resource"] = "missing"
 			request.Attributes.ContextExtensions["action"] = "read"
@@ -302,7 +293,6 @@ func TestResolveInputsRejectsInvalidDirectInputs(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			request := newInputRequest()
-			request.Attributes.Request = nil
 			test.change(request)
 			if _, err := ResolveInputs(loadInputsConfig(t), request); err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("ResolveInputs() error = %v, want %q", err, test.want)
@@ -325,12 +315,6 @@ func TestResolveInputsMatchesRoutes(t *testing.T) {
 		{name: "write", method: "POST", path: "/api/v1/telemetry", wantRole: "telemetry:write"},
 		{name: "literal route", method: "GET", path: "/api/v1/telemetry", wantRole: "telemetry:read"},
 		{name: "encoded slash stays in one segment", method: "GET", path: "/api/v1/telemetry/a%2Fb", wantRole: "telemetry:read"},
-		{
-			name: "raw path attribute", method: "GET", path: "/api/v1/telemetry/42?view=full", wantRole: "telemetry:read",
-			change: func(config *api.API) {
-				config.DataSources.PathSource.AnyOf = []api.DataSource{api.RequestAttributeSource{Attribute: "request.http.path"}}
-			},
-		},
 		{
 			name: "duplicate rules with same role", method: "GET", path: "/api/v1/telemetry/42", wantRole: "telemetry:read",
 			change: func(config *api.API) {
@@ -461,15 +445,18 @@ func TestResolveInputsRejectsMissingOrMalformedSources(t *testing.T) {
 		}, want: "tenant_source.any_of[1]: value must be a string"},
 		{name: "missing method", change: func(_ *api.API, request *authv3.CheckRequest) {
 			request.Attributes.Request.Http.Method = ""
-		}, want: "method_source: no non-empty source"},
+		}, want: "request.http.method: must not be empty"},
+		{name: "missing HTTP request", change: func(_ *api.API, request *authv3.CheckRequest) {
+			request.Attributes.Request = nil
+		}, want: "request.http.method: must not be empty"},
 		{name: "missing path", change: func(_ *api.API, request *authv3.CheckRequest) {
 			request.Attributes.Request.Http.Path = ""
-		}, want: "path_source: no non-empty source"},
+		}, want: "request.http.path: must not be empty"},
 		{name: "relative path", change: func(_ *api.API, request *authv3.CheckRequest) {
 			request.Attributes.Request.Http.Path = "api/v1/telemetry/42"
-		}, want: "path_source: path must start with /"},
+		}, want: "request.http.path: path must start with /"},
 		{name: "unsupported attribute", change: func(config *api.API, _ *authv3.CheckRequest) {
-			config.DataSources.PathSource.AnyOf[0] = api.RequestAttributeSource{Attribute: "request.http.host"}
+			config.DataSources.TenantSource.AnyOf[0] = api.RequestAttributeSource{Attribute: "request.http.host"}
 		}, want: "unsupported request attribute"},
 		{name: "missing payload", change: func(_ *api.API, request *authv3.CheckRequest) {
 			delete(request.Attributes.ContextExtensions, "jwt_payload")

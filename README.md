@@ -34,26 +34,27 @@ configured sources. Set these `CheckRequest` context extensions:
 - `attributes.context_extensions["resource"]`: `metrics`
 - `attributes.context_extensions["action"]`: `read`
 
-Do not send an HTTP method or path. Configure `resource_source.any_of`
-and `action_source.any_of` to read these extensions, as the example
-shows. The resolver uses the configured name of the `read` role for
-the `metrics` resource. It does not match an HTTP route.
+Configure `resource_source.any_of` and `action_source.any_of` to read
+these extensions, as the example shows. The resolver uses the name of
+the `read` role for the `metrics` resource. It does not match an HTTP
+route when both values are present, even if the request has an HTTP
+method and path.
 
 Resolution fails if the resource or action is unknown. It also fails
-if you send only one of these values, or if you send a method or path
-with them.
+if you send only one of these values.
 
-For a proxied request, the configured method and path sources select
-a route and its role. Each `any_of` list uses the first value that is
-not empty. The resolver reads only configured sources. It does not
+For a proxied request, omit the resource and action. The resolver reads
+`attributes.request.http.method` and `attributes.request.http.path`.
+It removes the query string from the path, then matches a route and its
+role. A missing method or path fails resolution. The resolver does not
 treat the `role` context extension as a special input.
 
-The tenant and JWT payload source lists are always required. The method
-and path source lists form one optional pair. The resource and action
-source lists form another optional pair. Configure at least one
-complete pair. Roles need paths only when you have no resource and
-action source pair. Both request types use the configured tenant and
-JWT payload sources.
+The tenant and JWT payload source lists are always required. Each
+`any_of` list uses the first value that is not empty. The resource and
+action source lists are optional, but you must configure both or
+neither. Roles need paths when you have no resource and action source
+pair. Both request types use the configured tenant and JWT payload
+sources.
 
 The `request_attribute` source supports `request.http.method`,
 `request.http.path`, and `request.url_path`. The `request.url_path`

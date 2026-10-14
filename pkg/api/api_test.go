@@ -57,12 +57,6 @@ func TestDecodeAPI(t *testing.T) {
 	if got := config.DataSources.ActionSource; got == nil || len(got.AnyOf) != 1 || got.AnyOf[0] != (ContextExtensionSource{Key: "action"}) {
 		t.Errorf("action sources = %+v, want the action context extension", got)
 	}
-	if got := config.DataSources.MethodSource; got == nil || len(got.AnyOf) != 1 || got.AnyOf[0] != (RequestAttributeSource{Attribute: "request.http.method"}) {
-		t.Errorf("method sources = %+v, want request.http.method", got)
-	}
-	if got := config.DataSources.PathSource; got == nil || len(got.AnyOf) != 2 || got.AnyOf[0] != (RequestAttributeSource{Attribute: "request.url_path"}) || got.AnyOf[1] != (ContextExtensionSource{Key: "path"}) {
-		t.Errorf("path sources = %+v, want request.url_path before context extension", got)
-	}
 	if got := config.DataSources.JWTPayloadSource.AnyOf; len(got) != 2 || got[0] != (ContextExtensionSource{Key: "jwt_payload"}) || got[1] != (DynamicMetadataSource{Namespace: "envoy.filters.http.jwt_authn", Key: "rhobs_authz"}) {
 		t.Errorf("JWT sources = %+v, want a dynamic metadata fallback", got)
 	}

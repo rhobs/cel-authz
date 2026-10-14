@@ -47,9 +47,9 @@ func TestValidReceivers(t *testing.T) {
 		{name: "Grant", value: grant},
 		{name: "SubjectRef", value: grant.Subject},
 		{name: "DataSources", value: config.DataSources},
-		{name: "SourceList", value: config.DataSources.PathSource},
+		{name: "SourceList", value: config.DataSources.TenantSource},
 		{name: "ContextExtensionSource", value: config.DataSources.TenantSource.AnyOf[0]},
-		{name: "RequestAttributeSource", value: config.DataSources.PathSource.AnyOf[0]},
+		{name: "RequestAttributeSource", value: RequestAttributeSource{Attribute: "request.http.method"}},
 		{name: "DynamicMetadataSource", value: config.DataSources.JWTPayloadSource.AnyOf[1]},
 	}
 	for _, test := range values {
@@ -153,68 +153,25 @@ func TestAPIValidRejectsMissingRolePaths(t *testing.T) {
 }
 
 func TestAPIValidAllowsDirectRolesWithoutPaths(t *testing.T) {
-	for _, test := range []struct {
-		name       string
-		directOnly bool
-	}{
-		{name: "direct only", directOnly: true},
-		{name: "both pairs"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			config := loadAPI(t, "testdata/api.yaml")
-			if test.directOnly {
-				config.DataSources.MethodSource = nil
-				config.DataSources.PathSource = nil
-			}
-			role := config.Resources[0].Roles["read"]
-			role.Paths = nil
-			config.Resources[0].Roles["read"] = role
-			if err := config.Valid(); err != nil {
-				t.Errorf("API.Valid() = %v", err)
-			}
-		})
+	config := loadAPI(t, "testdata/api.yaml")
+	role := config.Resources[0].Roles["read"]
+	role.Paths = nil
+	config.Resources[0].Roles["read"] = role
+	if err := config.Valid(); err != nil {
+		t.Errorf("API.Valid() = %v", err)
 	}
 }
 
-func TestAPIValidRequestSources(t *testing.T) {
+func TestAPIValidRequiredSources(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		change func(*API)
 		want   string
 	}{
-		{name: "route pair omitted", change: func(config *API) {
-			config.DataSources.MethodSource = nil
-			config.DataSources.PathSource = nil
-		}},
-		{name: "direct only without tenant", change: func(config *API) {
-			config.DataSources.MethodSource = nil
-			config.DataSources.PathSource = nil
+		{name: "without tenant", change: func(config *API) {
 			config.DataSources.TenantSource = SourceList{}
 		}, want: "tenant_source: any_of must have at least one source"},
-		{name: "direct only without JWT", change: func(config *API) {
-			config.DataSources.MethodSource = nil
-			config.DataSources.PathSource = nil
-			config.DataSources.JWTPayloadSource = SourceList{}
-		}, want: "jwt_payload_source: any_of must have at least one source"},
-		{name: "no source pair", change: func(config *API) {
-			config.DataSources.MethodSource = nil
-			config.DataSources.PathSource = nil
-			config.DataSources.ResourceSource = nil
-			config.DataSources.ActionSource = nil
-		}, want: "at least one source pair is required"},
-		{name: "method source missing", change: func(config *API) {
-			config.DataSources.MethodSource = nil
-		}, want: "method_source must be configured with path_source"},
-		{name: "path source missing", change: func(config *API) {
-			config.DataSources.PathSource = nil
-		}, want: "path_source must be configured with method_source"},
-		{name: "method source empty", change: func(config *API) {
-			config.DataSources.MethodSource = &SourceList{}
-		}, want: "method_source: any_of must have at least one source"},
-		{name: "path source empty", change: func(config *API) {
-			config.DataSources.PathSource = &SourceList{}
-		}, want: "path_source: any_of must have at least one source"},
-		{name: "both pairs without JWT", change: func(config *API) {
+		{name: "without JWT", change: func(config *API) {
 			config.DataSources.JWTPayloadSource = SourceList{}
 		}, want: "jwt_payload_source: any_of must have at least one source"},
 	} {
@@ -355,14 +312,14 @@ func TestAPIValidRejectsInvalidReferences(t *testing.T) {
 		{
 			name: "invalid data source",
 			change: func(config *API) {
-				config.DataSources.PathSource.AnyOf[0] = RequestAttributeSource{}
+				config.DataSources.TenantSource.AnyOf[0] = ContextExtensionSource{}
 			},
-			want: "path_source",
+			want: "tenant_source",
 		},
 		{
 			name: "unsupported request attribute",
 			change: func(config *API) {
-				config.DataSources.PathSource.AnyOf[0] = RequestAttributeSource{Attribute: "request.http.host"}
+				config.DataSources.ResourceSource.AnyOf[0] = RequestAttributeSource{Attribute: "request.http.host"}
 			},
 			want: "unsupported request attribute",
 		},

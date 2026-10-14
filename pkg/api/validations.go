@@ -228,7 +228,7 @@ func (s SubjectRef) Valid() error {
 	return required("subject ID", s.ID)
 }
 
-// Valid checks required sources and both optional request source pairs.
+// Valid checks required sources and the optional resource/action source pair.
 func (d DataSources) Valid() error {
 	if err := d.TenantSource.Valid(); err != nil {
 		return fmt.Errorf("%s: %w", TenantSourceName, err)
@@ -236,27 +236,16 @@ func (d DataSources) Valid() error {
 	if err := d.JWTPayloadSource.Valid(); err != nil {
 		return fmt.Errorf("%s: %w", JWTPayloadSourceName, err)
 	}
-	if d.MethodSource == nil && d.PathSource != nil {
-		return errors.New("method_source must be configured with path_source")
-	}
-	if d.PathSource == nil && d.MethodSource != nil {
-		return errors.New("path_source must be configured with method_source")
-	}
 	if d.ResourceSource == nil && d.ActionSource != nil {
 		return errors.New("resource_source must be configured with action_source")
 	}
 	if d.ActionSource == nil && d.ResourceSource != nil {
 		return errors.New("action_source must be configured with resource_source")
 	}
-	if d.MethodSource == nil && d.ResourceSource == nil {
-		return errors.New("at least one source pair is required: method_source/path_source or resource_source/action_source")
-	}
 	for _, source := range []struct {
 		name string
 		list *SourceList
 	}{
-		{name: MethodSourceName, list: d.MethodSource},
-		{name: PathSourceName, list: d.PathSource},
 		{name: ResourceSourceName, list: d.ResourceSource},
 		{name: ActionSourceName, list: d.ActionSource},
 	} {
