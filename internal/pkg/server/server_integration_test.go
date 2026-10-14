@@ -45,7 +45,7 @@ func TestIntegrationCheckMetricsProbesAndOTLP(t *testing.T) {
 
 	grpcListener := listenOnLocalPort(t)
 	httpListener := listenOnLocalPort(t)
-	authorization, err := prepareAuthorization("../../../example.api.yaml")
+	authorization, err := prepareAuthorization(testAPIConfigPath)
 	if err != nil {
 		t.Fatalf("prepare authorization: %v", err)
 	}

@@ -1,0 +1,35 @@
+resources:
+  - name: metrics
+    roles:
+      read:
+        name: "metrics:read"
+        paths:
+          - path: /api/v1/metrics/query
+            methods: [GET]
+
+grants:
+  - tenant: prod-west
+    subject:
+      kind: principal
+      namespace: organization
+      id: org-acme
+    role: "metrics:read"
+
+data_sources:
+  tenant_source:
+    any_of:
+      - type: context_extension
+        key: tenant
+  method_source:
+    any_of:
+      - type: request_attribute
+        attribute: request.http.method
+  path_source:
+    any_of:
+      - type: request_attribute
+        attribute: request.url_path
+  jwt_payload_source:
+    any_of:
+      - type: dynamic_metadata
+        namespace: envoy.filters.http.jwt_authn
+        key: rhobs_authz

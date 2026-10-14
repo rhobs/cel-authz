@@ -17,6 +17,8 @@ import (
 	"rhobs-authz-new/pkg/api"
 )
 
+const testAPIConfigPath = "testdata/server.api.yaml"
+
 func TestParseFlags(t *testing.T) {
 	defaults, err := ParseFlags([]string{"-api-config=api.yaml"})
 	if err != nil {
@@ -66,7 +68,7 @@ func TestParseFlagsRejectsInvalidTraceSettings(t *testing.T) {
 }
 
 func TestPrepareAuthorizationLoadsCompiledPolicy(t *testing.T) {
-	authorization, err := prepareAuthorization("../../../example.api.yaml")
+	authorization, err := prepareAuthorization(testAPIConfigPath)
 	if err != nil {
 		t.Fatalf("prepare authorization: %v", err)
 	}
@@ -93,9 +95,9 @@ func TestPrepareAuthorizationLoadsCompiledPolicy(t *testing.T) {
 }
 
 func TestPrepareAuthorizationRejectsInvalidFiles(t *testing.T) {
-	valid, err := os.ReadFile("../../../example.api.yaml")
+	valid, err := os.ReadFile(testAPIConfigPath)
 	if err != nil {
-		t.Fatalf("read example API: %v", err)
+		t.Fatalf("read server test API: %v", err)
 	}
 	tests := []struct {
 		name     string
@@ -141,7 +143,7 @@ func TestRunRejectsInvalidAPIConfigBeforeListening(t *testing.T) {
 }
 
 func TestProbeResponses(t *testing.T) {
-	authorization, err := prepareAuthorization("../../../example.api.yaml")
+	authorization, err := prepareAuthorization(testAPIConfigPath)
 	if err != nil {
 		t.Fatalf("prepare authorization: %v", err)
 	}
