@@ -228,10 +228,10 @@ func (d DataSources) Valid() error {
 		name string
 		list SourceList
 	}{
-		{name: "tenant_source", list: d.TenantSource},
-		{name: "method_source", list: d.MethodSource},
-		{name: "path_source", list: d.PathSource},
-		{name: "jwt_payload_source", list: d.JWTPayloadSource},
+		{name: TenantSourceName, list: d.TenantSource},
+		{name: MethodSourceName, list: d.MethodSource},
+		{name: PathSourceName, list: d.PathSource},
+		{name: JWTPayloadSourceName, list: d.JWTPayloadSource},
 	}
 	for _, source := range sources {
 		if err := source.list.Valid(); err != nil {

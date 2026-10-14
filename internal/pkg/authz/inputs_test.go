@@ -333,7 +333,7 @@ func mustStruct(t *testing.T, values map[string]any) *structpb.Struct {
 	return object
 }
 
-func assertInputs(t *testing.T, got CasbinInputs, tenant, role string, subjects []api.SubjectRef) {
+func assertInputs(t *testing.T, got ResolvedInputs, tenant, role string, subjects []api.SubjectRef) {
 	t.Helper()
 	wantSubjects := make([]string, len(subjects))
 	for index, subject := range subjects {

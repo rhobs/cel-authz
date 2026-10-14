@@ -142,6 +142,17 @@ type DataSources struct {
 	JWTPayloadSource SourceList `yaml:"jwt_payload_source"`
 }
 
+const (
+	// TenantSourceName is the YAML key for the tenant source.
+	TenantSourceName = "tenant_source"
+	// MethodSourceName is the YAML key for the method source.
+	MethodSourceName = "method_source"
+	// PathSourceName is the YAML key for the path source.
+	PathSourceName = "path_source"
+	// JWTPayloadSourceName is the YAML key for the JWT payload source.
+	JWTPayloadSourceName = "jwt_payload_source"
+)
+
 // SourceList tries sources in order and uses the first non-empty value.
 // Resolution fails if no source has a non-empty value.
 type SourceList struct {

@@ -14,46 +14,46 @@ import (
 	"rhobs-authz-new/pkg/api"
 )
 
-// CasbinInputs holds the values needed to check each resolved subject.
-type CasbinInputs struct {
+// ResolvedInputs holds the values needed to check each resolved subject.
+type ResolvedInputs struct {
 	Tenant      string
 	RoleKey     string
 	SubjectKeys []string
 }
 
-// ResolveInputs maps a CheckRequest and a validated API config to Casbin inputs.
-func ResolveInputs(config api.API, request *authv3.CheckRequest) (CasbinInputs, error) {
+// ResolveInputs maps a CheckRequest and a validated API config to ResolvedInputs.
+func ResolveInputs(config api.API, request *authv3.CheckRequest) (ResolvedInputs, error) {
 	if request == nil {
-		return CasbinInputs{}, errors.New("check request is nil")
+		return ResolvedInputs{}, errors.New("check request is nil")
 	}
 	attributes := request.GetAttributes()
 
-	tenant, err := resolveStringSource("tenant_source", config.DataSources.TenantSource, attributes)
+	tenant, err := resolveStringSource(api.TenantSourceName, config.DataSources.TenantSource, attributes)
 	if err != nil {
-		return CasbinInputs{}, err
+		return ResolvedInputs{}, err
 	}
-	method, err := resolveStringSource("method_source", config.DataSources.MethodSource, attributes)
+	method, err := resolveStringSource(api.MethodSourceName, config.DataSources.MethodSource, attributes)
 	if err != nil {
-		return CasbinInputs{}, err
+		return ResolvedInputs{}, err
 	}
-	path, err := resolveStringSource("path_source", config.DataSources.PathSource, attributes)
+	path, err := resolveStringSource(api.PathSourceName, config.DataSources.PathSource, attributes)
 	if err != nil {
-		return CasbinInputs{}, err
+		return ResolvedInputs{}, err
 	}
 	roleKey, err := resolveRole(config.Resources, method, path)
 	if err != nil {
-		return CasbinInputs{}, err
+		return ResolvedInputs{}, err
 	}
 	claims, err := resolveClaims(config.DataSources.JWTPayloadSource, attributes)
 	if err != nil {
-		return CasbinInputs{}, err
+		return ResolvedInputs{}, err
 	}
 	subjectKeys, err := resolveSubjects(config.RoleMappings, claims)
 	if err != nil {
-		return CasbinInputs{}, err
+		return ResolvedInputs{}, err
 	}
 
-	return CasbinInputs{Tenant: tenant, RoleKey: roleKey, SubjectKeys: subjectKeys}, nil
+	return ResolvedInputs{Tenant: tenant, RoleKey: roleKey, SubjectKeys: subjectKeys}, nil
 }
 
 func resolveStringSource(name string, sources api.SourceList, attributes *authv3.AttributeContext) (string, error) {
@@ -72,7 +72,7 @@ func resolveStringSource(name string, sources api.SourceList, attributes *authv3
 }
 
 func resolveClaims(sources api.SourceList, attributes *authv3.AttributeContext) (map[string]any, error) {
-	const name = "jwt_payload_source"
+	const name = api.JWTPayloadSourceName
 	value, index, err := selectSource(name, sources, attributes)
 	if err != nil {
 		return nil, err
@@ -166,7 +166,7 @@ func emptySourceValue(value *structpb.Value) bool {
 func resolveRole(resources []api.Resource, method, path string) (string, error) {
 	path = urlPath(path)
 	if !strings.HasPrefix(path, "/") {
-		return "", errors.New("path_source: path must start with /")
+		return "", errors.New(api.PathSourceName + ": path must start with /")
 	}
 
 	var requiredRole string
@@ -219,7 +219,7 @@ func placeholder(segment string) bool {
 func resolveSubjects(mappings []api.RoleMapping, claims map[string]any) ([]string, error) {
 	issuer, ok := claims["iss"].(string)
 	if !ok || issuer == "" {
-		return nil, errors.New("jwt_payload_source: iss claim must be a non-empty string")
+		return nil, errors.New(api.JWTPayloadSourceName + ": iss claim must be a non-empty string")
 	}
 
 	var subjectKeys []string
@@ -252,10 +252,10 @@ func resolveSubjects(mappings []api.RoleMapping, claims map[string]any) ([]strin
 		}
 	}
 	if !matchedIssuer {
-		return nil, errors.New("jwt_payload_source: no role mapping matches iss claim")
+		return nil, errors.New(api.JWTPayloadSourceName + ": no role mapping matches iss claim")
 	}
 	if len(subjectKeys) == 0 {
-		return nil, errors.New("jwt_payload_source: no usable subjects")
+		return nil, errors.New(api.JWTPayloadSourceName + ": no usable subjects")
 	}
 	return subjectKeys, nil
 }
