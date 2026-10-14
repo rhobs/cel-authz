@@ -1,0 +1,63 @@
+resources:
+  - name: telemetry
+    roles:
+      read:
+        name: "telemetry:read"
+        paths:
+          - path: /api/v1/telemetry/{id}
+            methods: [GET]
+
+role_mappings:
+  - type: jwt
+    name: sso
+    issuer: https://idp.example.test/
+    subjects:
+      - kind: principal
+        namespace: email
+        claim: email
+        when:
+          claim: email_verified
+          equals: true
+      - kind: group
+        namespace: role
+        claim: [realm_access, roles]
+        many: true
+
+groups:
+  - name: operators
+    namespace: local
+    members:
+      - kind: principal
+        namespace: email
+        id: "operator@example.test"
+
+grants:
+  - tenant: test
+    subject:
+      kind: group
+      namespace: local
+      id: operators
+    role: "telemetry:read"
+
+data_sources:
+  tenant_source:
+    any_of:
+      - type: context_extension
+        key: tenant
+  method_source:
+    any_of:
+      - type: request_attribute
+        attribute: request.http.method
+  path_source:
+    any_of:
+      - type: request_attribute
+        attribute: request.url_path
+      - type: context_extension
+        key: path
+  jwt_payload_source:
+    any_of:
+      - type: context_extension
+        key: jwt_payload
+      - type: dynamic_metadata
+        namespace: envoy.filters.http.jwt_authn
+        key: rhobs_authz
