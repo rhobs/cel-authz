@@ -4,7 +4,9 @@ This is a Go scaffold for Envoy's v3 external authorization gRPC service. Every 
 
 ## Example API mapping
 
-[example.api.yaml](example.api.yaml) groups upstream paths and HTTP methods under the read and write roles for metrics, logs, traces, alerts, and silences. Each role names the paths and methods that require it; a path can appear under both roles with different methods. The paths are illustrative, and `{id}` represents one resource identifier. Envoy includes the upstream path and method in its `CheckRequest`. The service does not load this file yet.
+[example.api.yaml](example.api.yaml) groups upstream paths and HTTP methods under the read and write roles for metrics, logs, traces, alerts, and silences. Each role names the paths and methods that require it; a path can appear under both roles with different methods. The paths are illustrative, and `{id}` represents one resource identifier. Envoy includes the upstream path and method in its `CheckRequest`.
+
+The `pkg/api` package defines the YAML API types. Call `API.Valid()` after decoding to check fields, role and local group references, and group cycles. `internal/pkg/casbin` converts resources, groups, and grants into a tenant-aware Casbin model and CSV policy. The model matches route patterns with `keyMatch3`; claim mappings and data sources remain request-time concerns. The service does not load the generated files yet.
 
 ## Run
 
@@ -79,4 +81,4 @@ Scrape `http://<pod-ip>:8080/metrics`. Readiness depends on the gRPC listener, n
 
 ## Development
 
-`make tools` builds the pinned golangci-lint Go tool. `make lint` checks formatting and runs the linter. `make test-unit` runs unit tests, `make test-integration` runs the tagged integration suite, and `make test` runs both.
+`make tools` builds the pinned golangci-lint Go tool. `make lint` checks formatting and runs the linter. `make test-unit` runs unit tests, `make test-integration` runs the tagged integration suite, and `make test` runs both. `make update-golden` refreshes the Casbin golden files in `internal/pkg/casbin/testdata`.
