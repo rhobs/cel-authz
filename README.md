@@ -6,7 +6,7 @@ This is a Go scaffold for Envoy's v3 external authorization gRPC service. Every 
 
 [example.api.yaml](example.api.yaml) groups upstream paths and HTTP methods under the read and write roles for metrics, logs, traces, alerts, and silences. Each role names the paths and methods that require it; a path can appear under both roles with different methods. The paths are illustrative, and `{id}` represents one resource identifier. Envoy includes the upstream path and method in its `CheckRequest`.
 
-The `pkg/api` package defines the YAML API types. Call `API.Valid()` after decoding to check fields, role and local group references, and group cycles. `internal/pkg/casbin.Compile` converts role names, groups, and grants into a tenant-aware Casbin model and CSV policy. Its request is `Enforce(SubjectKey(subject), tenant, RoleKey(requiredRole))`. Resolving a path and method to a required role, along with claim mappings and data sources, remains request-time work outside Casbin. The service does not load or enforce the compiled policy yet.
+The `pkg/api` package defines the YAML API types. At startup, the server validates the API file and uses `internal/pkg/casbin.Compile` to convert role names, groups, and grants into a tenant-aware Casbin model and CSV policy. It loads the policy into an in-memory enforcer whose request is `Enforce(SubjectKey(subject), tenant, RoleKey(requiredRole))`. Resolving a path and method to a required role, along with claim mappings and data sources, remains request-time work outside Casbin. `Check` still allows every request while that work is being built.
 
 ## Run
 
@@ -14,7 +14,7 @@ Go 1.26 and Make are required.
 
 ```sh
 make build
-./bin/rhobs-authz
+./bin/rhobs-authz -api-config=example.api.yaml
 ```
 
 The gRPC authorization service listens on `:9000`. An HTTP server on `:8080` serves:
@@ -23,10 +23,13 @@ The gRPC authorization service listens on `:9000`. An HTTP server on `:8080` ser
 - `/readyz`: readiness, HTTP 200 while the gRPC server is serving; otherwise HTTP 503
 - `/metrics`: Prometheus metrics, including `ext_authz_checks_total{decision="allow"}` and `ext_authz_check_duration_seconds`
 
+The `-api-config` flag is required. Startup fails before either listener opens if the file cannot be read, contains invalid YAML or API values, or cannot be loaded as a Casbin policy. The file is loaded once at startup.
+
 Use flags to change the listen addresses and tracing settings:
 
 | Flag                  | Default          | Purpose                               |
 |-----------------------|------------------|---------------------------------------|
+| `-api-config`         | required         | Authorization API YAML path           |
 | `-grpc-addr`          | `:9000`          | gRPC listen address                   |
 | `-http-addr`          | `:8080`          | Probe and metrics listen address      |
 | `-service-name`       | `rhobs-authz`    | Trace service name                    |
@@ -40,7 +43,7 @@ Use flags to change the listen addresses and tracing settings:
 Each `Check` creates an `ext_authz.Check` span. Trace context is read from incoming gRPC metadata and from the HTTP headers in Envoy's `CheckRequest`, when present. Spans are exported over OTLP gRPC. For a local plaintext collector, run:
 
 ```sh
-./bin/rhobs-authz -otlp-endpoint=localhost:4317 -otlp-insecure
+./bin/rhobs-authz -api-config=example.api.yaml -otlp-endpoint=localhost:4317 -otlp-insecure
 ```
 
 The collector connection uses TLS unless `-otlp-insecure` is set. The default sampler records all checks. A missing collector does not affect authorization checks or readiness.

@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"rhobs-authz-new/internal/pkg/observability"
+	"rhobs-authz-new/pkg/api"
 )
 
 func TestCheckAllowsAndRecordsTelemetry(t *testing.T) {
@@ -26,7 +27,7 @@ func TestCheckAllowsAndRecordsTelemetry(t *testing.T) {
 	})
 
 	metrics := observability.NewMetrics()
-	service := NewService(provider.Tracer("test"), observability.Propagators(), metrics)
+	service := NewService(api.API{}, nil, provider.Tracer("test"), observability.Propagators(), metrics)
 	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
 		"traceparent", "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01",
 	))
@@ -81,7 +82,7 @@ func TestCheckUsesGRPCTraceContextWithoutHTTPHeaders(t *testing.T) {
 		}
 	})
 
-	service := NewService(provider.Tracer("test"), observability.Propagators(), observability.NewMetrics())
+	service := NewService(api.API{}, nil, provider.Tracer("test"), observability.Propagators(), observability.NewMetrics())
 	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
 		"traceparent", "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01",
 	))

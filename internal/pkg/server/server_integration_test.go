@@ -47,10 +47,14 @@ func TestIntegrationCheckMetricsProbesAndOTLP(t *testing.T) {
 
 	grpcListener := listenOnLocalPort(t)
 	httpListener := listenOnLocalPort(t)
+	authorization, err := prepareAuthorization("../../../example.api.yaml")
+	if err != nil {
+		t.Fatalf("prepare authorization: %v", err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	serverDone := make(chan error, 1)
 	go func() {
-		serverDone <- serve(ctx, grpcListener, httpListener, traceConfig)
+		serverDone <- serve(ctx, grpcListener, httpListener, traceConfig, authorization)
 		close(serverDone)
 	}()
 	t.Cleanup(func() {

@@ -1,26 +1,33 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"go.opentelemetry.io/otel/trace/noop"
 
+	"rhobs-authz-new/internal/pkg/casbin"
 	"rhobs-authz-new/internal/pkg/observability"
+	"rhobs-authz-new/pkg/api"
 )
 
 func TestParseFlags(t *testing.T) {
-	defaults, err := ParseFlags(nil)
+	defaults, err := ParseFlags([]string{"-api-config=api.yaml"})
 	if err != nil {
 		t.Fatalf("ParseFlags() error = %v", err)
 	}
-	if defaults.GRPCAddr != ":9000" || defaults.HTTPAddr != ":8080" || defaults.Trace.ServiceName != "rhobs-authz" || defaults.Trace.Endpoint != "localhost:4317" || defaults.Trace.Insecure || defaults.Trace.SampleRatio != 1 {
+	if defaults.APIConfigPath != "api.yaml" || defaults.GRPCAddr != ":9000" || defaults.HTTPAddr != ":8080" || defaults.Trace.ServiceName != "rhobs-authz" || defaults.Trace.Endpoint != "localhost:4317" || defaults.Trace.Insecure || defaults.Trace.SampleRatio != 1 {
 		t.Fatalf("default config = %+v", defaults)
 	}
 
 	config, err := ParseFlags([]string{
+		"-api-config=overridden.yaml",
 		"-grpc-addr=127.0.0.1:9001",
 		"-http-addr=127.0.0.1:8081",
 		"-service-name=authz-test",
@@ -32,17 +39,25 @@ func TestParseFlags(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseFlags(overrides) error = %v", err)
 	}
-	if config.GRPCAddr != "127.0.0.1:9001" || config.HTTPAddr != "127.0.0.1:8081" || config.Trace.ServiceName != "authz-test" || config.Trace.Endpoint != "collector:4317" || !config.Trace.Insecure || config.Trace.Timeout != 2*time.Second || config.Trace.SampleRatio != 0.25 {
+	if config.APIConfigPath != "overridden.yaml" || config.GRPCAddr != "127.0.0.1:9001" || config.HTTPAddr != "127.0.0.1:8081" || config.Trace.ServiceName != "authz-test" || config.Trace.Endpoint != "collector:4317" || !config.Trace.Insecure || config.Trace.Timeout != 2*time.Second || config.Trace.SampleRatio != 0.25 {
 		t.Fatalf("override config = %+v", config)
+	}
+}
+
+func TestParseFlagsRequiresAPIConfig(t *testing.T) {
+	for _, args := range [][]string{nil, {"-api-config="}, {"-api-config= "}} {
+		if _, err := ParseFlags(args); err == nil || !strings.Contains(err.Error(), "API config path") {
+			t.Errorf("ParseFlags(%v) error = %v, want API config path error", args, err)
+		}
 	}
 }
 
 func TestParseFlagsRejectsInvalidTraceSettings(t *testing.T) {
 	for _, args := range [][]string{
-		{"-otlp-endpoint="},
-		{"-otlp-timeout=0s"},
-		{"-trace-sample-ratio=-0.1"},
-		{"-trace-sample-ratio=1.1"},
+		{"-api-config=api.yaml", "-otlp-endpoint="},
+		{"-api-config=api.yaml", "-otlp-timeout=0s"},
+		{"-api-config=api.yaml", "-trace-sample-ratio=-0.1"},
+		{"-api-config=api.yaml", "-trace-sample-ratio=1.1"},
 	} {
 		if _, err := ParseFlags(args); err == nil {
 			t.Errorf("ParseFlags(%v) returned no error", args)
@@ -50,8 +65,87 @@ func TestParseFlagsRejectsInvalidTraceSettings(t *testing.T) {
 	}
 }
 
+func TestPrepareAuthorizationLoadsCompiledPolicy(t *testing.T) {
+	authorization, err := prepareAuthorization("../../../example.api.yaml")
+	if err != nil {
+		t.Fatalf("prepare authorization: %v", err)
+	}
+	if len(authorization.api.Resources) == 0 {
+		t.Fatal("loaded API has no resources")
+	}
+
+	subject := casbin.SubjectKey(api.SubjectRef{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org-acme"})
+	for _, test := range []struct {
+		tenant string
+		want   bool
+	}{
+		{tenant: "prod-west", want: true},
+		{tenant: "ungranted", want: false},
+	} {
+		got, err := authorization.enforcer.Enforce(subject, test.tenant, casbin.RoleKey("metrics:read"))
+		if err != nil {
+			t.Fatalf("enforce for tenant %q: %v", test.tenant, err)
+		}
+		if got != test.want {
+			t.Errorf("enforce for tenant %q = %t, want %t", test.tenant, got, test.want)
+		}
+	}
+}
+
+func TestPrepareAuthorizationRejectsInvalidFiles(t *testing.T) {
+	valid, err := os.ReadFile("../../../example.api.yaml")
+	if err != nil {
+		t.Fatalf("read example API: %v", err)
+	}
+	tests := []struct {
+		name     string
+		contents []byte
+		want     string
+	}{
+		{name: "empty", want: "is empty"},
+		{name: "malformed YAML", contents: []byte("resources: [\n"), want: "decode API config"},
+		{name: "unknown field", contents: []byte("unknown: true\n"), want: "field unknown not found"},
+		{name: "multiple documents", contents: append(append([]byte(nil), valid...), []byte("\n---\nresources: []\n")...), want: "multiple YAML documents"},
+		{name: "unknown role", contents: []byte(strings.Replace(string(valid), `role: "metrics:read"`, `role: "missing:read"`, 1)), want: "unknown role"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "api.yaml")
+			if err := os.WriteFile(path, test.contents, 0o600); err != nil {
+				t.Fatalf("write API file: %v", err)
+			}
+			if _, err := prepareAuthorization(path); err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), test.want) {
+				t.Errorf("prepareAuthorization(%q) error = %v, want path and %q", path, err, test.want)
+			}
+		})
+	}
+	missingPath := filepath.Join(t.TempDir(), "missing.yaml")
+	if _, err := prepareAuthorization(missingPath); err == nil || !strings.Contains(err.Error(), missingPath) || !strings.Contains(err.Error(), "read API config") {
+		t.Errorf("prepareAuthorization(%q) error = %v, want read error with path", missingPath, err)
+	}
+}
+
+func TestRunRejectsInvalidAPIConfigBeforeListening(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "api.yaml")
+	if err := os.WriteFile(path, []byte("data_sources: {}\n"), 0o600); err != nil {
+		t.Fatalf("write API file: %v", err)
+	}
+	err := Run(context.Background(), Config{
+		APIConfigPath: path,
+		GRPCAddr:      "invalid listen address",
+		HTTPAddr:      "invalid listen address",
+	})
+	if err == nil || !strings.Contains(err.Error(), "validate API config") || !strings.Contains(err.Error(), "tenant_source") {
+		t.Errorf("Run() error = %v, want API validation error before listening", err)
+	}
+}
+
 func TestProbeResponses(t *testing.T) {
-	application := newApp(noop.NewTracerProvider(), observability.NewMetrics())
+	authorization, err := prepareAuthorization("../../../example.api.yaml")
+	if err != nil {
+		t.Fatalf("prepare authorization: %v", err)
+	}
+	application := newApp(noop.NewTracerProvider(), observability.NewMetrics(), authorization)
 	probe := func(path string) int {
 		recorder := httptest.NewRecorder()
 		application.httpServer.Handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))

@@ -1,37 +1,46 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	casbinv2 "github.com/casbin/casbin/v2"
 	authv3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
+	"gopkg.in/yaml.v3"
 
 	"rhobs-authz-new/internal/pkg/authz"
+	"rhobs-authz-new/internal/pkg/casbin"
 	"rhobs-authz-new/internal/pkg/observability"
+	"rhobs-authz-new/pkg/api"
 )
 
 const shutdownTimeout = 5 * time.Second
 
 type Config struct {
-	GRPCAddr string
-	HTTPAddr string
-	Trace    observability.TraceConfig
+	APIConfigPath string
+	GRPCAddr      string
+	HTTPAddr      string
+	Trace         observability.TraceConfig
 }
 
 func ParseFlags(args []string) (Config, error) {
 	flags := flag.NewFlagSet("rhobs-authz", flag.ContinueOnError)
 	var config Config
+	flags.StringVar(&config.APIConfigPath, "api-config", "", "path to authorization API YAML")
 	flags.StringVar(&config.GRPCAddr, "grpc-addr", ":9000", "gRPC authorization listen address")
 	flags.StringVar(&config.HTTPAddr, "http-addr", ":8080", "HTTP probes and metrics listen address")
 	flags.StringVar(&config.Trace.ServiceName, "service-name", "rhobs-authz", "trace service name")
@@ -44,6 +53,9 @@ func ParseFlags(args []string) (Config, error) {
 	}
 	if len(flags.Args()) != 0 {
 		return Config{}, fmt.Errorf("unexpected arguments: %s", strings.Join(flags.Args(), " "))
+	}
+	if strings.TrimSpace(config.APIConfigPath) == "" {
+		return Config{}, errors.New("API config path must not be empty")
 	}
 	if strings.TrimSpace(config.GRPCAddr) == "" || strings.TrimSpace(config.HTTPAddr) == "" {
 		return Config{}, errors.New("listen addresses must not be empty")
@@ -71,7 +83,17 @@ type serveResult struct {
 	err       error
 }
 
+type authorizationConfig struct {
+	api      api.API
+	enforcer *casbinv2.Enforcer
+}
+
 func Run(ctx context.Context, config Config) error {
+	authorization, err := prepareAuthorization(config.APIConfigPath)
+	if err != nil {
+		return err
+	}
+
 	grpcListener, err := net.Listen("tcp", config.GRPCAddr)
 	if err != nil {
 		return fmt.Errorf("listen for gRPC checks: %w", err)
@@ -84,16 +106,54 @@ func Run(ctx context.Context, config Config) error {
 	}
 	defer func() { _ = httpListener.Close() }()
 
-	return serve(ctx, grpcListener, httpListener, config.Trace)
+	return serve(ctx, grpcListener, httpListener, config.Trace, authorization)
 }
 
-func serve(ctx context.Context, grpcListener, httpListener net.Listener, traceConfig observability.TraceConfig) error {
+func prepareAuthorization(path string) (authorizationConfig, error) {
+	if strings.TrimSpace(path) == "" {
+		return authorizationConfig{}, errors.New("API config path must not be empty")
+	}
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		return authorizationConfig{}, fmt.Errorf("read API config %q: %w", path, err)
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(contents))
+	decoder.KnownFields(true)
+	var config api.API
+	if err := decoder.Decode(&config); err != nil {
+		if errors.Is(err, io.EOF) {
+			return authorizationConfig{}, fmt.Errorf("API config %q is empty", path)
+		}
+		return authorizationConfig{}, fmt.Errorf("decode API config %q: %w", path, err)
+	}
+	var extra yaml.Node
+	if err := decoder.Decode(&extra); err == nil {
+		return authorizationConfig{}, fmt.Errorf("API config %q has multiple YAML documents", path)
+	} else if !errors.Is(err, io.EOF) {
+		return authorizationConfig{}, fmt.Errorf("decode API config %q: %w", path, err)
+	}
+	if err := config.Valid(); err != nil {
+		return authorizationConfig{}, fmt.Errorf("validate API config %q: %w", path, err)
+	}
+
+	modelConf, policyCSV, err := casbin.Compile(config)
+	if err != nil {
+		return authorizationConfig{}, fmt.Errorf("compile API config %q: %w", path, err)
+	}
+	enforcer, err := casbin.NewEnforcer(modelConf, policyCSV)
+	if err != nil {
+		return authorizationConfig{}, fmt.Errorf("load Casbin policy from API config %q: %w", path, err)
+	}
+	return authorizationConfig{api: config, enforcer: enforcer}, nil
+}
+
+func serve(ctx context.Context, grpcListener, httpListener net.Listener, traceConfig observability.TraceConfig, authorization authorizationConfig) error {
 	provider, err := observability.NewTraceProvider(ctx, traceConfig)
 	if err != nil {
 		return err
 	}
 
-	application := newApp(provider, observability.NewMetrics())
+	application := newApp(provider, observability.NewMetrics(), authorization)
 	serveErr := application.serve(ctx, grpcListener, httpListener)
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
@@ -103,10 +163,10 @@ func serve(ctx context.Context, grpcListener, httpListener net.Listener, traceCo
 	return serveErr
 }
 
-func newApp(provider trace.TracerProvider, metrics *observability.Metrics) *app {
+func newApp(provider trace.TracerProvider, metrics *observability.Metrics, authorization authorizationConfig) *app {
 	application := &app{grpcServer: grpc.NewServer()}
 	authv3.RegisterAuthorizationServer(application.grpcServer,
-		authz.NewService(provider.Tracer("rhobs-authz/authz"), observability.Propagators(), metrics),
+		authz.NewService(authorization.api, authorization.enforcer, provider.Tracer("rhobs-authz/authz"), observability.Propagators(), metrics),
 	)
 
 	mux := http.NewServeMux()

@@ -4,12 +4,10 @@ import (
 	"bytes"
 	"flag"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
-	casbinv2 "github.com/casbin/casbin/v2"
 	"gopkg.in/yaml.v3"
 
 	"rhobs-authz-new/pkg/api"
@@ -106,16 +104,7 @@ func TestCompiledPolicyEnforcesRoles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compile API: %v", err)
 	}
-	dir := t.TempDir()
-	modelPath := filepath.Join(dir, "model.conf")
-	policyPath := filepath.Join(dir, "policy.csv")
-	if err := os.WriteFile(modelPath, model, 0o600); err != nil {
-		t.Fatalf("write model: %v", err)
-	}
-	if err := os.WriteFile(policyPath, policy, 0o600); err != nil {
-		t.Fatalf("write policy: %v", err)
-	}
-	enforcer, err := casbinv2.NewEnforcer(modelPath, policyPath)
+	enforcer, err := NewEnforcer(model, policy)
 	if err != nil {
 		t.Fatalf("load compiled Casbin policy: %v", err)
 	}
@@ -169,6 +158,48 @@ func TestCompiledPolicyEnforcesRoles(t *testing.T) {
 				t.Errorf("Enforce(%v, %q, %q) = %t, want %t", test.subject, test.tenant, test.role, got, test.want)
 			}
 		})
+	}
+}
+
+func TestNewEnforcerRejectsInvalidCompiledInput(t *testing.T) {
+	model, _, err := Compile(loadCasbinFixture(t))
+	if err != nil {
+		t.Fatalf("compile API: %v", err)
+	}
+	for _, test := range []struct {
+		name   string
+		model  []byte
+		policy []byte
+		want   string
+	}{
+		{name: "invalid model", model: []byte("not a Casbin model"), want: "parse Casbin model"},
+		{name: "malformed CSV", model: model, policy: []byte("p,\"unterminated\n"), want: "parse policy row"},
+		{name: "missing rule value", model: model, policy: []byte("p\n"), want: "rule type and value"},
+		{name: "wrong rule size", model: model, policy: []byte("p,role/one,role/two\n"), want: "invalid policy rule size"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := NewEnforcer(test.model, test.policy); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Errorf("NewEnforcer() error = %v, want %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestNewEnforcerAllowsEmptyPolicy(t *testing.T) {
+	model, _, err := Compile(loadCasbinFixture(t))
+	if err != nil {
+		t.Fatalf("compile API: %v", err)
+	}
+	enforcer, err := NewEnforcer(model, nil)
+	if err != nil {
+		t.Fatalf("load empty policy: %v", err)
+	}
+	allowed, err := enforcer.Enforce(SubjectKey(api.SubjectRef{Kind: api.SubjectKindPrincipal, Namespace: "email", ID: "reader@example.test"}), "prod", RoleKey("telemetry:read"))
+	if err != nil {
+		t.Fatalf("enforce empty policy: %v", err)
+	}
+	if allowed {
+		t.Error("empty policy allowed a request")
 	}
 }
 
