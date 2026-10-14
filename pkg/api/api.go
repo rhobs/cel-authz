@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"gopkg.in/yaml.v3"
 )
@@ -144,15 +145,127 @@ type DataSources struct {
 // SourceList tries sources in order and uses the first non-empty value.
 // Authorization fails if no source has a non-empty value.
 type SourceList struct {
-	AnyOf []DataSource `yaml:"any_of"`
+	AnyOf DataSourceList `yaml:"any_of"`
 }
 
-// DataSource reads a context extension, request attribute, or dynamic metadata.
-// Attribute applies to request_attribute; Key applies to the other types, and
-// Namespace is also required for dynamic_metadata.
-type DataSource struct {
+// DataSource is one way to read a value from an authorization request.
+// The supported types are ContextExtensionSource, RequestAttributeSource,
+// and DynamicMetadataSource.
+type DataSource interface {
+	Valid() error
+	isDataSource()
+}
+
+// DataSourceList holds the ordered alternatives in a source list.
+type DataSourceList []DataSource
+
+// ContextExtensionSource reads a value from context_extensions.
+type ContextExtensionSource struct {
+	Key string `yaml:"key"`
+}
+
+// RequestAttributeSource reads a CheckRequest field or derived request value.
+type RequestAttributeSource struct {
+	Attribute string `yaml:"attribute"`
+}
+
+// DynamicMetadataSource reads a value from metadata_context.
+type DynamicMetadataSource struct {
+	Namespace string `yaml:"namespace"`
+	Key       string `yaml:"key"`
+}
+
+const (
+	contextExtensionType = "context_extension"
+	requestAttributeType = "request_attribute"
+	dynamicMetadataType  = "dynamic_metadata"
+)
+
+type dataSourceYAML struct {
 	Type      string `yaml:"type"`
 	Attribute string `yaml:"attribute,omitempty"`
 	Namespace string `yaml:"namespace,omitempty"`
 	Key       string `yaml:"key,omitempty"`
+}
+
+// UnmarshalYAML selects a concrete source type from each entry's type field.
+func (s *DataSourceList) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.SequenceNode {
+		return errors.New("any_of must be a list")
+	}
+	sources := make(DataSourceList, len(node.Content))
+	for i, entry := range node.Content {
+		source, err := decodeDataSource(entry)
+		if err != nil {
+			return fmt.Errorf("any_of[%d]: %w", i, err)
+		}
+		sources[i] = source
+	}
+	*s = sources
+	return nil
+}
+
+func decodeDataSource(node *yaml.Node) (DataSource, error) {
+	for node.Kind == yaml.AliasNode {
+		node = node.Alias
+	}
+	if node.Kind != yaml.MappingNode {
+		return nil, errors.New("data source must be a mapping")
+	}
+
+	var raw dataSourceYAML
+	if err := node.Decode(&raw); err != nil {
+		return nil, err
+	}
+
+	switch raw.Type {
+	case contextExtensionType:
+		if err := validDataSourceFields(node, raw.Type, "key"); err != nil {
+			return nil, err
+		}
+		return ContextExtensionSource{Key: raw.Key}, nil
+	case requestAttributeType:
+		if err := validDataSourceFields(node, raw.Type, "attribute"); err != nil {
+			return nil, err
+		}
+		return RequestAttributeSource{Attribute: raw.Attribute}, nil
+	case dynamicMetadataType:
+		if err := validDataSourceFields(node, raw.Type, "namespace", "key"); err != nil {
+			return nil, err
+		}
+		return DynamicMetadataSource{Namespace: raw.Namespace, Key: raw.Key}, nil
+	default:
+		return nil, fmt.Errorf("unsupported data source type %q", raw.Type)
+	}
+}
+
+func validDataSourceFields(node *yaml.Node, sourceType string, allowed ...string) error {
+	for i := 0; i < len(node.Content); i += 2 {
+		field := node.Content[i].Value
+		if field != "type" && !slices.Contains(allowed, field) {
+			return fmt.Errorf("%s cannot set %s", sourceType, field)
+		}
+	}
+	return nil
+}
+
+func (ContextExtensionSource) isDataSource() {}
+
+func (RequestAttributeSource) isDataSource() {}
+
+func (DynamicMetadataSource) isDataSource() {}
+
+// MarshalYAML writes the context extension discriminator with its key.
+func (s ContextExtensionSource) MarshalYAML() (any, error) {
+	return dataSourceYAML{Type: contextExtensionType, Key: s.Key}, nil
+}
+
+// MarshalYAML writes the request attribute discriminator with its attribute.
+func (s RequestAttributeSource) MarshalYAML() (any, error) {
+	return dataSourceYAML{Type: requestAttributeType, Attribute: s.Attribute}, nil
+}
+
+// MarshalYAML writes the dynamic metadata discriminator with its fields.
+func (s DynamicMetadataSource) MarshalYAML() (any, error) {
+	return dataSourceYAML{Type: dynamicMetadataType, Namespace: s.Namespace, Key: s.Key}, nil
 }

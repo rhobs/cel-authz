@@ -48,7 +48,9 @@ func TestValidReceivers(t *testing.T) {
 		{name: "SubjectRef", value: grant.Subject},
 		{name: "DataSources", value: config.DataSources},
 		{name: "SourceList", value: config.DataSources.PathSource},
-		{name: "DataSource", value: config.DataSources.PathSource.AnyOf[0]},
+		{name: "ContextExtensionSource", value: config.DataSources.TenantSource.AnyOf[0]},
+		{name: "RequestAttributeSource", value: config.DataSources.PathSource.AnyOf[0]},
+		{name: "DynamicMetadataSource", value: config.DataSources.JWTPayloadSource.AnyOf[1]},
 	}
 	for _, test := range values {
 		t.Run(test.name, func(t *testing.T) {
@@ -72,10 +74,6 @@ func TestValidReceiversRejectInvalidValues(t *testing.T) {
 	ref := config.Grants[0].Subject
 	grant := config.Grants[0]
 	claim := ClaimPath{"email"}
-	contextSource := DataSource{Type: "context_extension", Key: "tenant"}
-	requestSource := DataSource{Type: "request_attribute", Attribute: "request.http.method"}
-	metadataSource := DataSource{Type: "dynamic_metadata", Namespace: "jwt_authn", Key: "payload"}
-
 	tests := []struct {
 		name  string
 		value interface{ Valid() error }
@@ -111,15 +109,12 @@ func TestValidReceiversRejectInvalidValues(t *testing.T) {
 		{name: "subject ID", value: SubjectRef{Kind: SubjectKindPrincipal, Namespace: "email"}, want: "subject ID"},
 		{name: "missing data sources", value: DataSources{}, want: "tenant_source"},
 		{name: "empty source list", value: SourceList{}, want: "at least one source"},
-		{name: "invalid source list entry", value: SourceList{AnyOf: []DataSource{{Type: "invalid"}}}, want: "any_of[0]"},
-		{name: "source type", value: DataSource{Type: "invalid"}, want: "unsupported data source type"},
-		{name: "context extension key", value: DataSource{Type: "context_extension"}, want: "context extension key"},
-		{name: "context extension extra field", value: DataSource{Type: contextSource.Type, Key: contextSource.Key, Attribute: "request.http.method"}, want: "cannot set attribute"},
-		{name: "request attribute", value: DataSource{Type: "request_attribute"}, want: "request attribute"},
-		{name: "request attribute extra field", value: DataSource{Type: requestSource.Type, Attribute: requestSource.Attribute, Key: "method"}, want: "cannot set key"},
-		{name: "metadata namespace", value: DataSource{Type: "dynamic_metadata", Key: "payload"}, want: "dynamic metadata namespace"},
-		{name: "metadata key", value: DataSource{Type: "dynamic_metadata", Namespace: "jwt_authn"}, want: "dynamic metadata key"},
-		{name: "metadata extra field", value: DataSource{Type: metadataSource.Type, Namespace: metadataSource.Namespace, Key: metadataSource.Key, Attribute: "request.http.method"}, want: "cannot set attribute"},
+		{name: "nil source list entry", value: SourceList{AnyOf: []DataSource{nil}}, want: "any_of[0]"},
+		{name: "invalid source list entry", value: SourceList{AnyOf: []DataSource{ContextExtensionSource{}}}, want: "any_of[0]"},
+		{name: "context extension key", value: ContextExtensionSource{}, want: "context extension key"},
+		{name: "request attribute", value: RequestAttributeSource{}, want: "request attribute"},
+		{name: "metadata namespace", value: DynamicMetadataSource{Key: "payload"}, want: "dynamic metadata namespace"},
+		{name: "metadata key", value: DynamicMetadataSource{Namespace: "jwt_authn"}, want: "dynamic metadata key"},
 		{name: "surrounding whitespace", value: SubjectRef{Kind: SubjectKindPrincipal, Namespace: " email", ID: "a"}, want: "surrounding whitespace"},
 		{name: "control character", value: &ClaimPath{"a\nb"}, want: "control characters"},
 	}
@@ -211,7 +206,7 @@ func TestAPIValidRejectsInvalidReferences(t *testing.T) {
 		{
 			name: "invalid data source",
 			change: func(config *API) {
-				config.DataSources.PathSource.AnyOf[0].Attribute = ""
+				config.DataSources.PathSource.AnyOf[0] = RequestAttributeSource{}
 			},
 			want: "path_source",
 		},

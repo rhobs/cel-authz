@@ -247,6 +247,9 @@ func (s SourceList) Valid() error {
 		return errors.New("any_of must have at least one source")
 	}
 	for i, source := range s.AnyOf {
+		if source == nil {
+			return fmt.Errorf("any_of[%d]: source must not be nil", i)
+		}
 		if err := source.Valid(); err != nil {
 			return fmt.Errorf("any_of[%d]: %w", i, err)
 		}
@@ -254,37 +257,22 @@ func (s SourceList) Valid() error {
 	return nil
 }
 
-// Valid checks the fields allowed for each data source type.
-func (d DataSource) Valid() error {
-	switch d.Type {
-	case "context_extension":
-		if err := required("context extension key", d.Key); err != nil {
-			return err
-		}
-		if d.Attribute != "" || d.Namespace != "" {
-			return errors.New("context_extension cannot set attribute or namespace")
-		}
-	case "request_attribute":
-		if err := required("request attribute", d.Attribute); err != nil {
-			return err
-		}
-		if d.Key != "" || d.Namespace != "" {
-			return errors.New("request_attribute cannot set key or namespace")
-		}
-	case "dynamic_metadata":
-		if err := required("dynamic metadata namespace", d.Namespace); err != nil {
-			return err
-		}
-		if err := required("dynamic metadata key", d.Key); err != nil {
-			return err
-		}
-		if d.Attribute != "" {
-			return errors.New("dynamic_metadata cannot set attribute")
-		}
-	default:
-		return fmt.Errorf("unsupported data source type %q", d.Type)
+// Valid checks the context extension key.
+func (s ContextExtensionSource) Valid() error {
+	return required("context extension key", s.Key)
+}
+
+// Valid checks the request attribute name.
+func (s RequestAttributeSource) Valid() error {
+	return required("request attribute", s.Attribute)
+}
+
+// Valid checks the dynamic metadata namespace and key.
+func (s DynamicMetadataSource) Valid() error {
+	if err := required("dynamic metadata namespace", s.Namespace); err != nil {
+		return err
 	}
-	return nil
+	return required("dynamic metadata key", s.Key)
 }
 
 func required(field, value string) error {

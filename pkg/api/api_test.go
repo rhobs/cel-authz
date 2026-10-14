@@ -1,8 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"os"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -48,11 +51,58 @@ func TestDecodeAPI(t *testing.T) {
 	if len(config.Grants) != 1 || config.Grants[0].Subject.Namespace != "local" || config.Grants[0].Role != "telemetry:read" {
 		t.Errorf("grants = %+v, want a local group grant", config.Grants)
 	}
-	if got := config.DataSources.PathSource.AnyOf; len(got) != 2 || got[0].Attribute != "request.url_path" || got[1].Key != "path" {
+	if got := config.DataSources.PathSource.AnyOf; len(got) != 2 || got[0] != (RequestAttributeSource{Attribute: "request.url_path"}) || got[1] != (ContextExtensionSource{Key: "path"}) {
 		t.Errorf("path sources = %+v, want request.url_path before context extension", got)
 	}
-	if got := config.DataSources.JWTPayloadSource.AnyOf; len(got) != 2 || got[1].Type != "dynamic_metadata" || got[1].Namespace != "envoy.filters.http.jwt_authn" {
+	if got := config.DataSources.JWTPayloadSource.AnyOf; len(got) != 2 || got[0] != (ContextExtensionSource{Key: "jwt_payload"}) || got[1] != (DynamicMetadataSource{Namespace: "envoy.filters.http.jwt_authn", Key: "rhobs_authz"}) {
 		t.Errorf("JWT sources = %+v, want a dynamic metadata fallback", got)
+	}
+}
+
+func TestDataSourceListYAMLRoundTrip(t *testing.T) {
+	want := SourceList{AnyOf: []DataSource{
+		ContextExtensionSource{Key: "tenant"},
+		RequestAttributeSource{Attribute: "request.http.method"},
+		DynamicMetadataSource{Namespace: "envoy.filters.http.jwt_authn", Key: "rhobs_authz"},
+	}}
+	encoded, err := yaml.Marshal(want)
+	if err != nil {
+		t.Fatalf("marshal source list: %v", err)
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(encoded))
+	decoder.KnownFields(true)
+	var got SourceList
+	if err := decoder.Decode(&got); err != nil {
+		t.Fatalf("decode source list: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("source list after round trip = %+v, want %+v", got, want)
+	}
+}
+
+func TestDataSourceListRejectsInvalidYAML(t *testing.T) {
+	tests := []struct {
+		name  string
+		entry string
+		want  string
+	}{
+		{name: "unsupported source", entry: "- type: invalid\n", want: "unsupported data source type"},
+		{name: "missing type", entry: "- key: tenant\n", want: "unsupported data source type"},
+		{name: "context extension attribute", entry: "- type: context_extension\n  key: tenant\n  attribute: ''\n", want: "context_extension cannot set attribute"},
+		{name: "request attribute key", entry: "- type: request_attribute\n  attribute: request.http.method\n  key: method\n", want: "request_attribute cannot set key"},
+		{name: "dynamic metadata attribute", entry: "- type: dynamic_metadata\n  namespace: jwt_authn\n  key: payload\n  attribute: request.http.method\n", want: "dynamic_metadata cannot set attribute"},
+		{name: "unknown field", entry: "- type: context_extension\n  key: tenant\n  typo: value\n", want: "context_extension cannot set typo"},
+		{name: "not a mapping", entry: "- tenant\n", want: "data source must be a mapping"},
+		{name: "duplicate field", entry: "- type: context_extension\n  key: tenant\n  key: other\n", want: "already defined"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			input := "any_of:\n  " + strings.ReplaceAll(test.entry, "\n", "\n  ")
+			var list SourceList
+			if err := yaml.Unmarshal([]byte(input), &list); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Errorf("decode source list = %v, want error containing %q", err, test.want)
+			}
+		})
 	}
 }
 
