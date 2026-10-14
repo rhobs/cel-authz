@@ -195,8 +195,12 @@ grants:
     role: "traces:read"
 
 # data_sources define how to extract request, tenant, and subject information.
-# Sources are checked in order; the first non-empty value is used.
-# Authorization fails if every source is missing or empty.
+# Each any_of list is checked in order; the first non-empty value is used.
+# Required inputs fail resolution if every source is missing or empty.
+# Resource and action sources are configured together for direct gRPC checks.
+# A direct check supplies both values without method or path; proxied traffic
+# supplies method and path without resource or action.
+# Unconfigured request fields are ignored.
 # request_attribute uses CheckRequest fields or derived request values.
 # request.url_path is request.http.path without its query string.
 # dynamic_metadata reads metadata_context.
@@ -205,6 +209,14 @@ data_sources:
     any_of:
       - type: context_extension
         key: tenant
+  resource_source:
+    any_of:
+      - type: context_extension
+        key: resource
+  action_source:
+    any_of:
+      - type: context_extension
+        key: action
   method_source:
     any_of:
       - type: request_attribute

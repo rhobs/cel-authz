@@ -135,16 +135,23 @@ const (
 )
 
 // DataSources selects where request values and the JWT payload are read from.
+// ResourceSource and ActionSource are configured together for direct checks.
 type DataSources struct {
-	TenantSource     SourceList `yaml:"tenant_source"`
-	MethodSource     SourceList `yaml:"method_source"`
-	PathSource       SourceList `yaml:"path_source"`
-	JWTPayloadSource SourceList `yaml:"jwt_payload_source"`
+	TenantSource     SourceList  `yaml:"tenant_source"`
+	ResourceSource   *SourceList `yaml:"resource_source,omitempty"`
+	ActionSource     *SourceList `yaml:"action_source,omitempty"`
+	MethodSource     SourceList  `yaml:"method_source"`
+	PathSource       SourceList  `yaml:"path_source"`
+	JWTPayloadSource SourceList  `yaml:"jwt_payload_source"`
 }
 
 const (
 	// TenantSourceName is the YAML key for the tenant source.
 	TenantSourceName = "tenant_source"
+	// ResourceSourceName is the YAML key for the resource source.
+	ResourceSourceName = "resource_source"
+	// ActionSourceName is the YAML key for the action source.
+	ActionSourceName = "action_source"
 	// MethodSourceName is the YAML key for the method source.
 	MethodSourceName = "method_source"
 	// PathSourceName is the YAML key for the path source.
@@ -154,7 +161,8 @@ const (
 )
 
 // SourceList tries sources in order and uses the first non-empty value.
-// Resolution fails if no source has a non-empty value.
+// Required inputs fail if no source has a non-empty value. Optional direct
+// inputs are absent in that case.
 type SourceList struct {
 	AnyOf DataSourceList `yaml:"any_of"`
 }

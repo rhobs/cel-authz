@@ -222,7 +222,7 @@ func (s SubjectRef) Valid() error {
 	return required("subject ID", s.ID)
 }
 
-// Valid checks every required request data source list.
+// Valid checks the required sources and the optional direct request sources.
 func (d DataSources) Valid() error {
 	sources := []struct {
 		name string
@@ -237,6 +237,21 @@ func (d DataSources) Valid() error {
 		if err := source.list.Valid(); err != nil {
 			return fmt.Errorf("%s: %w", source.name, err)
 		}
+	}
+	if d.ResourceSource == nil && d.ActionSource == nil {
+		return nil
+	}
+	if d.ResourceSource == nil {
+		return errors.New("resource_source must be configured with action_source")
+	}
+	if d.ActionSource == nil {
+		return errors.New("action_source must be configured with resource_source")
+	}
+	if err := d.ResourceSource.Valid(); err != nil {
+		return fmt.Errorf("%s: %w", ResourceSourceName, err)
+	}
+	if err := d.ActionSource.Valid(); err != nil {
+		return fmt.Errorf("%s: %w", ActionSourceName, err)
 	}
 	return nil
 }

@@ -49,8 +49,38 @@ func ResolveInputs(config api.API, request *authv3.CheckRequest) (ResolvedInputs
 }
 
 func resolveRequestedRole(config api.API, attributes *authv3.AttributeContext) (string, error) {
-	if role := attributes.GetContextExtensions()["role"]; role != "" {
-		return casbin.RoleKey(role), nil
+	resourceValue, resourceIndex, err := selectConfiguredSource(api.ResourceSourceName, config.DataSources.ResourceSource, attributes)
+	if err != nil {
+		return "", err
+	}
+	actionValue, actionIndex, err := selectConfiguredSource(api.ActionSourceName, config.DataSources.ActionSource, attributes)
+	if err != nil {
+		return "", err
+	}
+	if resourceValue != nil || actionValue != nil {
+		if resourceValue == nil || actionValue == nil {
+			return "", errors.New("resource and action must both be provided for a direct check")
+		}
+		methodValue, _, err := selectOptionalSource(api.MethodSourceName, config.DataSources.MethodSource, attributes)
+		if err != nil {
+			return "", err
+		}
+		pathValue, _, err := selectOptionalSource(api.PathSourceName, config.DataSources.PathSource, attributes)
+		if err != nil {
+			return "", err
+		}
+		if methodValue != nil || pathValue != nil {
+			return "", errors.New("resource/action and method/path inputs are mutually exclusive")
+		}
+		resource, err := stringSourceValue(api.ResourceSourceName, resourceValue, resourceIndex)
+		if err != nil {
+			return "", err
+		}
+		action, err := stringSourceValue(api.ActionSourceName, actionValue, actionIndex)
+		if err != nil {
+			return "", err
+		}
+		return resolveResourceActionRole(config.Resources, resource, action)
 	}
 	method, err := resolveStringSource(api.MethodSourceName, config.DataSources.MethodSource, attributes)
 	if err != nil {
@@ -63,11 +93,29 @@ func resolveRequestedRole(config api.API, attributes *authv3.AttributeContext) (
 	return resolveRole(config.Resources, method, path)
 }
 
+func resolveResourceActionRole(resources []api.Resource, resourceName, action string) (string, error) {
+	for _, resource := range resources {
+		if resource.Name != resourceName {
+			continue
+		}
+		role, exists := resource.Roles[action]
+		if !exists {
+			return "", fmt.Errorf("%s: unknown action %q for resource %q", api.ActionSourceName, action, resourceName)
+		}
+		return casbin.RoleKey(role.Name), nil
+	}
+	return "", fmt.Errorf("%s: unknown resource %q", api.ResourceSourceName, resourceName)
+}
+
 func resolveStringSource(name string, sources api.SourceList, attributes *authv3.AttributeContext) (string, error) {
 	value, index, err := selectSource(name, sources, attributes)
 	if err != nil {
 		return "", err
 	}
+	return stringSourceValue(name, value, index)
+}
+
+func stringSourceValue(name string, value *structpb.Value, index int) (string, error) {
 	text, ok := value.GetKind().(*structpb.Value_StringValue)
 	if !ok {
 		return "", fmt.Errorf("%s.any_of[%d]: value must be a string", name, index)
@@ -102,6 +150,24 @@ func resolveClaims(sources api.SourceList, attributes *authv3.AttributeContext) 
 }
 
 func selectSource(name string, sources api.SourceList, attributes *authv3.AttributeContext) (*structpb.Value, int, error) {
+	value, index, err := selectOptionalSource(name, sources, attributes)
+	if err != nil {
+		return nil, -1, err
+	}
+	if value == nil {
+		return nil, -1, fmt.Errorf("%s: no non-empty source", name)
+	}
+	return value, index, nil
+}
+
+func selectConfiguredSource(name string, sources *api.SourceList, attributes *authv3.AttributeContext) (*structpb.Value, int, error) {
+	if sources == nil {
+		return nil, -1, nil
+	}
+	return selectOptionalSource(name, *sources, attributes)
+}
+
+func selectOptionalSource(name string, sources api.SourceList, attributes *authv3.AttributeContext) (*structpb.Value, int, error) {
 	for index, source := range sources.AnyOf {
 		value, err := valueFromSource(source, attributes)
 		if err != nil {
@@ -111,7 +177,7 @@ func selectSource(name string, sources api.SourceList, attributes *authv3.Attrib
 			return value, index, nil
 		}
 	}
-	return nil, -1, fmt.Errorf("%s: no non-empty source", name)
+	return nil, -1, nil
 }
 
 func valueFromSource(source api.DataSource, attributes *authv3.AttributeContext) (*structpb.Value, error) {

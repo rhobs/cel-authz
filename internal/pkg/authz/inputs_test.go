@@ -94,60 +94,18 @@ func TestResolveInputsUsesFallbackSourcesAndCompiledPolicy(t *testing.T) {
 	}
 }
 
-func TestResolveInputsPrefersContextRole(t *testing.T) {
-	tests := []struct {
-		name        string
-		role        string
-		withoutHTTP bool
-		wantRole    string
-	}{
-		{name: "overrides route", role: "telemetry:write", wantRole: "telemetry:write"},
-		{name: "works without HTTP request", role: "telemetry:read", withoutHTTP: true, wantRole: "telemetry:read"},
-		{name: "keeps surrounding whitespace", role: " telemetry:read ", withoutHTTP: true, wantRole: " telemetry:read "},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			request := newInputRequest()
-			request.Attributes.ContextExtensions["role"] = test.role
-			if test.withoutHTTP {
-				request.Attributes.Request = nil
-			}
-			inputs, err := ResolveInputs(loadInputsConfig(t), request)
-			if err != nil {
-				t.Fatalf("ResolveInputs() error = %v", err)
-			}
-			assertInputs(t, inputs, "prod", test.wantRole, []api.SubjectRef{
-				{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
-			})
-		})
-	}
-}
-
-func TestResolveInputsUsesRouteForEmptyContextRole(t *testing.T) {
-	request := newInputRequest()
-	request.Attributes.ContextExtensions["role"] = ""
-	request.Attributes.Request.Http.Method = "POST"
-	request.Attributes.Request.Http.Path = "/api/v1/telemetry"
-
-	inputs, err := ResolveInputs(loadInputsConfig(t), request)
-	if err != nil {
-		t.Fatalf("ResolveInputs() error = %v", err)
-	}
-	assertInputs(t, inputs, "prod", "telemetry:write", []api.SubjectRef{
-		{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
-	})
-}
-
-func TestResolveInputsUnknownContextRoleFailsPolicyCheck(t *testing.T) {
+func TestResolveInputsDirectResourceAction(t *testing.T) {
 	config := loadInputsConfig(t)
 	request := newInputRequest()
-	request.Attributes.ContextExtensions["role"] = "missing:read"
+	request.Attributes.Request = nil
+	request.Attributes.ContextExtensions["resource"] = "telemetry"
+	request.Attributes.ContextExtensions["action"] = "read"
 
 	inputs, err := ResolveInputs(config, request)
 	if err != nil {
 		t.Fatalf("ResolveInputs() error = %v", err)
 	}
-	assertInputs(t, inputs, "prod", "missing:read", []api.SubjectRef{
+	assertInputs(t, inputs, "prod", "telemetry:read", []api.SubjectRef{
 		{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
 	})
 
@@ -161,10 +119,125 @@ func TestResolveInputsUnknownContextRoleFailsPolicyCheck(t *testing.T) {
 	}
 	allowed, err := enforcer.Enforce(inputs.SubjectKeys[0], inputs.Tenant, inputs.RoleKey)
 	if err != nil {
-		t.Fatalf("enforce unknown role: %v", err)
+		t.Fatalf("enforce direct resource/action: %v", err)
 	}
-	if allowed {
-		t.Error("unknown context role was allowed")
+	if !allowed {
+		t.Error("direct resource/action did not resolve to the granted role")
+	}
+}
+
+func TestResolveInputsDirectUsesConfiguredSourcesAndRoleName(t *testing.T) {
+	config := loadInputsConfig(t)
+	config.DataSources.ResourceSource = &api.SourceList{AnyOf: []api.DataSource{
+		api.ContextExtensionSource{Key: "preferred_resource"},
+		api.ContextExtensionSource{Key: "resource"},
+	}}
+	config.DataSources.ActionSource = &api.SourceList{AnyOf: []api.DataSource{
+		api.ContextExtensionSource{Key: "action"},
+		api.ContextExtensionSource{Key: "fallback_action"},
+	}}
+	role := config.Resources[0].Roles["read"]
+	role.Name = "telemetry:view"
+	config.Resources[0].Roles["read"] = role
+	for index := range config.Grants {
+		if config.Grants[index].Role == "telemetry:read" {
+			config.Grants[index].Role = "telemetry:view"
+		}
+	}
+	if err := config.Valid(); err != nil {
+		t.Fatalf("validate direct-check config: %v", err)
+	}
+	request := newInputRequest()
+	request.Attributes.Request = nil
+	request.Attributes.ContextExtensions["resource"] = "telemetry"
+	request.Attributes.ContextExtensions["action"] = "read"
+	request.Attributes.ContextExtensions["fallback_action"] = "write"
+	request.Attributes.ContextExtensions["role"] = "telemetry:write"
+
+	inputs, err := ResolveInputs(config, request)
+	if err != nil {
+		t.Fatalf("ResolveInputs() error = %v", err)
+	}
+	assertInputs(t, inputs, "prod", "telemetry:view", []api.SubjectRef{
+		{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
+	})
+}
+
+func TestResolveInputsIgnoresUnconfiguredInputs(t *testing.T) {
+	config := loadInputsConfig(t)
+	config.DataSources.ResourceSource = nil
+	config.DataSources.ActionSource = nil
+	request := newInputRequest()
+	request.Attributes.ContextExtensions["resource"] = "missing"
+	request.Attributes.ContextExtensions["action"] = "write"
+	request.Attributes.ContextExtensions["role"] = "telemetry:write"
+
+	inputs, err := ResolveInputs(config, request)
+	if err != nil {
+		t.Fatalf("ResolveInputs() error = %v", err)
+	}
+	assertInputs(t, inputs, "prod", "telemetry:read", []api.SubjectRef{
+		{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
+	})
+}
+
+func TestResolveInputsRejectsInvalidDirectInputs(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(*authv3.CheckRequest)
+		want   string
+	}{
+		{name: "resource without action", change: func(request *authv3.CheckRequest) {
+			request.Attributes.ContextExtensions["resource"] = "telemetry"
+		}, want: "resource and action must both be provided"},
+		{name: "action without resource", change: func(request *authv3.CheckRequest) {
+			request.Attributes.ContextExtensions["action"] = "read"
+		}, want: "resource and action must both be provided"},
+		{name: "mixed method and path", change: func(request *authv3.CheckRequest) {
+			request.Attributes.Request = &authv3.AttributeContext_Request{Http: &authv3.AttributeContext_HttpRequest{
+				Method: "GET", Path: "/api/v1/telemetry/42",
+			}}
+			request.Attributes.ContextExtensions["resource"] = "telemetry"
+			request.Attributes.ContextExtensions["action"] = "read"
+		}, want: "mutually exclusive"},
+		{name: "mixed method only", change: func(request *authv3.CheckRequest) {
+			request.Attributes.Request = &authv3.AttributeContext_Request{Http: &authv3.AttributeContext_HttpRequest{Method: "GET"}}
+			request.Attributes.ContextExtensions["resource"] = "telemetry"
+			request.Attributes.ContextExtensions["action"] = "read"
+		}, want: "mutually exclusive"},
+		{name: "mixed path only", change: func(request *authv3.CheckRequest) {
+			request.Attributes.Request = &authv3.AttributeContext_Request{Http: &authv3.AttributeContext_HttpRequest{Path: "/api/v1/telemetry/42"}}
+			request.Attributes.ContextExtensions["resource"] = "telemetry"
+			request.Attributes.ContextExtensions["action"] = "read"
+		}, want: "mutually exclusive"},
+		{name: "mixed configured fallback", change: func(request *authv3.CheckRequest) {
+			request.Attributes.ContextExtensions["resource"] = "telemetry"
+			request.Attributes.ContextExtensions["action"] = "read"
+			request.Attributes.ContextExtensions["method"] = "GET"
+			request.Attributes.ContextExtensions["path"] = "/api/v1/telemetry/42"
+		}, want: "mutually exclusive"},
+		{name: "unknown resource", change: func(request *authv3.CheckRequest) {
+			request.Attributes.ContextExtensions["resource"] = "missing"
+			request.Attributes.ContextExtensions["action"] = "read"
+		}, want: "unknown resource"},
+		{name: "unknown action", change: func(request *authv3.CheckRequest) {
+			request.Attributes.ContextExtensions["resource"] = "telemetry"
+			request.Attributes.ContextExtensions["action"] = "delete"
+		}, want: "unknown action"},
+		{name: "resource whitespace", change: func(request *authv3.CheckRequest) {
+			request.Attributes.ContextExtensions["resource"] = " telemetry"
+			request.Attributes.ContextExtensions["action"] = "read"
+		}, want: "resource_source.any_of[0]: value must not have surrounding whitespace"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request := newInputRequest()
+			request.Attributes.Request = nil
+			test.change(request)
+			if _, err := ResolveInputs(loadInputsConfig(t), request); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("ResolveInputs() error = %v, want %q", err, test.want)
+			}
+		})
 	}
 }
 

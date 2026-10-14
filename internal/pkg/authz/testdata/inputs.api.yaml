@@ -70,6 +70,14 @@ data_sources:
       - type: dynamic_metadata
         namespace: authz.test
         key: tenant
+  resource_source:
+    any_of:
+      - type: context_extension
+        key: resource
+  action_source:
+    any_of:
+      - type: context_extension
+        key: action
   method_source:
     any_of:
       - type: request_attribute

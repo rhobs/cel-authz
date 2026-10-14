@@ -167,6 +167,47 @@ func TestAPIValidRequiresRouteSources(t *testing.T) {
 	}
 }
 
+func TestAPIValidDirectSources(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(*API)
+		want   string
+	}{
+		{name: "both omitted", change: func(config *API) {
+			config.DataSources.ResourceSource = nil
+			config.DataSources.ActionSource = nil
+		}},
+		{name: "resource source missing", change: func(config *API) {
+			config.DataSources.ResourceSource = nil
+		}, want: "resource_source must be configured with action_source"},
+		{name: "action source missing", change: func(config *API) {
+			config.DataSources.ActionSource = nil
+		}, want: "action_source must be configured with resource_source"},
+		{name: "resource source empty", change: func(config *API) {
+			config.DataSources.ResourceSource = &SourceList{}
+		}, want: "resource_source: any_of must have at least one source"},
+		{name: "action source invalid", change: func(config *API) {
+			config.DataSources.ActionSource = &SourceList{AnyOf: []DataSource{ContextExtensionSource{}}}
+		}, want: "action_source: any_of[0]"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			config := loadAPI(t, "testdata/api.yaml")
+			test.change(&config)
+			err := config.Valid()
+			if test.want == "" {
+				if err != nil {
+					t.Fatalf("API.Valid() error = %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("API.Valid() error = %v, want %q", err, test.want)
+			}
+		})
+	}
+}
+
 func TestAPIValidRejectsInvalidReferences(t *testing.T) {
 	tests := []struct {
 		name   string

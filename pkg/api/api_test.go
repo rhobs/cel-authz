@@ -51,6 +51,12 @@ func TestDecodeAPI(t *testing.T) {
 	if len(config.Grants) != 1 || config.Grants[0].Subject.Namespace != "local" || config.Grants[0].Role != "telemetry:read" {
 		t.Errorf("grants = %+v, want a local group grant", config.Grants)
 	}
+	if got := config.DataSources.ResourceSource; got == nil || len(got.AnyOf) != 1 || got.AnyOf[0] != (ContextExtensionSource{Key: "resource"}) {
+		t.Errorf("resource sources = %+v, want the resource context extension", got)
+	}
+	if got := config.DataSources.ActionSource; got == nil || len(got.AnyOf) != 1 || got.AnyOf[0] != (ContextExtensionSource{Key: "action"}) {
+		t.Errorf("action sources = %+v, want the action context extension", got)
+	}
 	if got := config.DataSources.PathSource.AnyOf; len(got) != 2 || got[0] != (RequestAttributeSource{Attribute: "request.url_path"}) || got[1] != (ContextExtensionSource{Key: "path"}) {
 		t.Errorf("path sources = %+v, want request.url_path before context extension", got)
 	}
