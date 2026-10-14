@@ -13,6 +13,7 @@ import (
 func (a API) Valid() error {
 	resourceNames := make(map[string]struct{}, len(a.Resources))
 	roleNames := make(map[string]struct{})
+	hasPathRules := false
 	for i, resource := range a.Resources {
 		if err := resource.Valid(); err != nil {
 			return fmt.Errorf("resources[%d]: %w", i, err)
@@ -23,6 +24,7 @@ func (a API) Valid() error {
 		resourceNames[resource.Name] = struct{}{}
 		for _, role := range resource.Roles {
 			roleNames[role.Name] = struct{}{}
+			hasPathRules = hasPathRules || len(role.Paths) > 0
 		}
 	}
 
@@ -65,7 +67,7 @@ func (a API) Valid() error {
 		}
 	}
 
-	if err := a.DataSources.Valid(); err != nil {
+	if err := a.DataSources.valid(hasPathRules); err != nil {
 		return fmt.Errorf("data_sources: %w", err)
 	}
 	return nil
@@ -90,13 +92,10 @@ func (r Resource) Valid() error {
 	return nil
 }
 
-// Valid checks the role name and route rules.
+// Valid checks the role name and any route rules.
 func (r Role) Valid() error {
 	if err := required("role name", r.Name); err != nil {
 		return err
-	}
-	if len(r.Paths) == 0 {
-		return errors.New("role must have at least one path")
 	}
 	for i, path := range r.Paths {
 		if err := path.Valid(); err != nil {
@@ -222,18 +221,26 @@ func (s SubjectRef) Valid() error {
 	return required("subject ID", s.ID)
 }
 
-// Valid checks every required request data source list.
+// Valid checks required sources and any configured route sources.
 func (d DataSources) Valid() error {
+	return d.valid(false)
+}
+
+func (d DataSources) valid(requireRouteSources bool) error {
 	sources := []struct {
-		name string
-		list SourceList
+		name     string
+		list     SourceList
+		required bool
 	}{
-		{name: TenantSourceName, list: d.TenantSource},
-		{name: MethodSourceName, list: d.MethodSource},
-		{name: PathSourceName, list: d.PathSource},
-		{name: JWTPayloadSourceName, list: d.JWTPayloadSource},
+		{name: TenantSourceName, list: d.TenantSource, required: true},
+		{name: MethodSourceName, list: d.MethodSource, required: requireRouteSources},
+		{name: PathSourceName, list: d.PathSource, required: requireRouteSources},
+		{name: JWTPayloadSourceName, list: d.JWTPayloadSource, required: true},
 	}
 	for _, source := range sources {
+		if !source.required && source.list.AnyOf == nil {
+			continue
+		}
 		if err := source.list.Valid(); err != nil {
 			return fmt.Errorf("%s: %w", source.name, err)
 		}

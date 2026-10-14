@@ -32,15 +32,7 @@ func ResolveInputs(config api.API, request *authv3.CheckRequest) (ResolvedInputs
 	if err != nil {
 		return ResolvedInputs{}, err
 	}
-	method, err := resolveStringSource(api.MethodSourceName, config.DataSources.MethodSource, attributes)
-	if err != nil {
-		return ResolvedInputs{}, err
-	}
-	path, err := resolveStringSource(api.PathSourceName, config.DataSources.PathSource, attributes)
-	if err != nil {
-		return ResolvedInputs{}, err
-	}
-	roleKey, err := resolveRole(config.Resources, method, path)
+	roleKey, err := resolveRequestedRole(config, attributes)
 	if err != nil {
 		return ResolvedInputs{}, err
 	}
@@ -54,6 +46,21 @@ func ResolveInputs(config api.API, request *authv3.CheckRequest) (ResolvedInputs
 	}
 
 	return ResolvedInputs{Tenant: tenant, RoleKey: roleKey, SubjectKeys: subjectKeys}, nil
+}
+
+func resolveRequestedRole(config api.API, attributes *authv3.AttributeContext) (string, error) {
+	if role := attributes.GetContextExtensions()["role"]; role != "" {
+		return casbin.RoleKey(role), nil
+	}
+	method, err := resolveStringSource(api.MethodSourceName, config.DataSources.MethodSource, attributes)
+	if err != nil {
+		return "", err
+	}
+	path, err := resolveStringSource(api.PathSourceName, config.DataSources.PathSource, attributes)
+	if err != nil {
+		return "", err
+	}
+	return resolveRole(config.Resources, method, path)
 }
 
 func resolveStringSource(name string, sources api.SourceList, attributes *authv3.AttributeContext) (string, error) {

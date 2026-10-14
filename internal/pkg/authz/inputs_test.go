@@ -94,6 +94,114 @@ func TestResolveInputsUsesFallbackSourcesAndCompiledPolicy(t *testing.T) {
 	}
 }
 
+func TestResolveInputsPrefersContextRole(t *testing.T) {
+	tests := []struct {
+		name        string
+		role        string
+		withoutHTTP bool
+		wantRole    string
+	}{
+		{name: "overrides route", role: "telemetry:write", wantRole: "telemetry:write"},
+		{name: "works without HTTP request", role: "telemetry:read", withoutHTTP: true, wantRole: "telemetry:read"},
+		{name: "keeps surrounding whitespace", role: " telemetry:read ", withoutHTTP: true, wantRole: " telemetry:read "},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request := newInputRequest()
+			request.Attributes.ContextExtensions["role"] = test.role
+			if test.withoutHTTP {
+				request.Attributes.Request = nil
+			}
+			inputs, err := ResolveInputs(loadInputsConfig(t), request)
+			if err != nil {
+				t.Fatalf("ResolveInputs() error = %v", err)
+			}
+			assertInputs(t, inputs, "prod", test.wantRole, []api.SubjectRef{
+				{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
+			})
+		})
+	}
+}
+
+func TestResolveInputsUsesRouteForEmptyContextRole(t *testing.T) {
+	request := newInputRequest()
+	request.Attributes.ContextExtensions["role"] = ""
+	request.Attributes.Request.Http.Method = "POST"
+	request.Attributes.Request.Http.Path = "/api/v1/telemetry"
+
+	inputs, err := ResolveInputs(loadInputsConfig(t), request)
+	if err != nil {
+		t.Fatalf("ResolveInputs() error = %v", err)
+	}
+	assertInputs(t, inputs, "prod", "telemetry:write", []api.SubjectRef{
+		{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
+	})
+}
+
+func TestResolveInputsUnknownContextRoleFailsPolicyCheck(t *testing.T) {
+	config := loadInputsConfig(t)
+	request := newInputRequest()
+	request.Attributes.ContextExtensions["role"] = "missing:read"
+
+	inputs, err := ResolveInputs(config, request)
+	if err != nil {
+		t.Fatalf("ResolveInputs() error = %v", err)
+	}
+	assertInputs(t, inputs, "prod", "missing:read", []api.SubjectRef{
+		{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
+	})
+
+	model, policy, err := casbin.Compile(config)
+	if err != nil {
+		t.Fatalf("compile API config: %v", err)
+	}
+	enforcer, err := casbin.NewEnforcer(model, policy)
+	if err != nil {
+		t.Fatalf("load Casbin policy: %v", err)
+	}
+	allowed, err := enforcer.Enforce(inputs.SubjectKeys[0], inputs.Tenant, inputs.RoleKey)
+	if err != nil {
+		t.Fatalf("enforce unknown role: %v", err)
+	}
+	if allowed {
+		t.Error("unknown context role was allowed")
+	}
+}
+
+func TestResolveInputsUsesPathlessRoleWithoutRouteSources(t *testing.T) {
+	config := loadInputsConfigFile(t, "testdata/role_only.api.yaml")
+	request := &authv3.CheckRequest{Attributes: &authv3.AttributeContext{
+		ContextExtensions: map[string]string{
+			"tenant":      "prod",
+			"role":        "metrics:read",
+			"jwt_payload": baseJWTPayload,
+		},
+	}}
+	inputs, err := ResolveInputs(config, request)
+	if err != nil {
+		t.Fatalf("ResolveInputs() error = %v", err)
+	}
+	assertInputs(t, inputs, "prod", "metrics:read", []api.SubjectRef{
+		{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
+	})
+
+	model, policy, err := casbin.Compile(config)
+	if err != nil {
+		t.Fatalf("compile pathless role: %v", err)
+	}
+	enforcer, err := casbin.NewEnforcer(model, policy)
+	if err != nil {
+		t.Fatalf("load pathless role policy: %v", err)
+	}
+	allowed, err := enforcer.Enforce(inputs.SubjectKeys[0], inputs.Tenant, inputs.RoleKey)
+	if err != nil {
+		t.Fatalf("enforce pathless role: %v", err)
+	}
+	if !allowed {
+		t.Error("grant for pathless role was not enforced")
+	}
+}
+
 func TestResolveInputsMatchesRoutes(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -310,9 +418,14 @@ func newInputRequest() *authv3.CheckRequest {
 
 func loadInputsConfig(t *testing.T) api.API {
 	t.Helper()
-	contents, err := os.ReadFile("testdata/inputs.api.yaml")
+	return loadInputsConfigFile(t, "testdata/inputs.api.yaml")
+}
+
+func loadInputsConfigFile(t *testing.T, path string) api.API {
+	t.Helper()
+	contents, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("read authz test config: %v", err)
+		t.Fatalf("read authz test config %q: %v", path, err)
 	}
 	var config api.API
 	if err := yaml.Unmarshal(contents, &config); err != nil {

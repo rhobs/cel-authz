@@ -1,0 +1,32 @@
+resources:
+  - name: metrics
+    roles:
+      read:
+        name: "metrics:read"
+
+role_mappings:
+  - type: jwt
+    name: primary
+    issuer: https://idp.example.test/
+    subjects:
+      - kind: principal
+        namespace: organization
+        claim: organization_id
+
+grants:
+  - tenant: prod
+    subject:
+      kind: principal
+      namespace: organization
+      id: org/acme
+    role: "metrics:read"
+
+data_sources:
+  tenant_source:
+    any_of:
+      - type: context_extension
+        key: tenant
+  jwt_payload_source:
+    any_of:
+      - type: context_extension
+        key: jwt_payload
