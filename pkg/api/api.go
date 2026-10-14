@@ -8,9 +8,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// API is the YAML authorization configuration. Resources define roles and
-// optional protected routes, role mappings define identity extraction, groups
-// and grants define access, and data sources select request inputs.
+// API is the YAML authorization configuration. Resources define protected
+// routes, role mappings define identity extraction, groups and grants define
+// access, and data sources select request inputs.
 type API struct {
 	Resources    []Resource    `yaml:"resources"`
 	RoleMappings []RoleMapping `yaml:"role_mappings"`
@@ -26,7 +26,7 @@ type Resource struct {
 	Roles map[string]Role `yaml:"roles"`
 }
 
-// Role names a permission. Paths lists routes that require it when present.
+// Role names a permission and lists the routes that require it.
 type Role struct {
 	Name  string     `yaml:"name"`
 	Paths []PathRule `yaml:"paths"`
@@ -135,7 +135,6 @@ const (
 )
 
 // DataSources selects where request values and the JWT payload are read from.
-// Method and path sources are optional when no role has paths.
 type DataSources struct {
 	TenantSource     SourceList `yaml:"tenant_source"`
 	MethodSource     SourceList `yaml:"method_source"`

@@ -168,40 +168,6 @@ func TestResolveInputsUnknownContextRoleFailsPolicyCheck(t *testing.T) {
 	}
 }
 
-func TestResolveInputsUsesPathlessRoleWithoutRouteSources(t *testing.T) {
-	config := loadInputsConfigFile(t, "testdata/role_only.api.yaml")
-	request := &authv3.CheckRequest{Attributes: &authv3.AttributeContext{
-		ContextExtensions: map[string]string{
-			"tenant":      "prod",
-			"role":        "metrics:read",
-			"jwt_payload": baseJWTPayload,
-		},
-	}}
-	inputs, err := ResolveInputs(config, request)
-	if err != nil {
-		t.Fatalf("ResolveInputs() error = %v", err)
-	}
-	assertInputs(t, inputs, "prod", "metrics:read", []api.SubjectRef{
-		{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
-	})
-
-	model, policy, err := casbin.Compile(config)
-	if err != nil {
-		t.Fatalf("compile pathless role: %v", err)
-	}
-	enforcer, err := casbin.NewEnforcer(model, policy)
-	if err != nil {
-		t.Fatalf("load pathless role policy: %v", err)
-	}
-	allowed, err := enforcer.Enforce(inputs.SubjectKeys[0], inputs.Tenant, inputs.RoleKey)
-	if err != nil {
-		t.Fatalf("enforce pathless role: %v", err)
-	}
-	if !allowed {
-		t.Error("grant for pathless role was not enforced")
-	}
-}
-
 func TestResolveInputsMatchesRoutes(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -418,14 +384,9 @@ func newInputRequest() *authv3.CheckRequest {
 
 func loadInputsConfig(t *testing.T) api.API {
 	t.Helper()
-	return loadInputsConfigFile(t, "testdata/inputs.api.yaml")
-}
-
-func loadInputsConfigFile(t *testing.T, path string) api.API {
-	t.Helper()
-	contents, err := os.ReadFile(path)
+	contents, err := os.ReadFile("testdata/inputs.api.yaml")
 	if err != nil {
-		t.Fatalf("read authz test config %q: %v", path, err)
+		t.Fatalf("read authz test config: %v", err)
 	}
 	var config api.API
 	if err := yaml.Unmarshal(contents, &config); err != nil {

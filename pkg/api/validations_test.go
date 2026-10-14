@@ -66,9 +66,6 @@ func TestValidReceivers(t *testing.T) {
 	if err := (Group{Name: "empty", Namespace: "local"}).Valid(); err != nil {
 		t.Errorf("empty local group = %v", err)
 	}
-	if err := (Role{Name: "telemetry:read"}).Valid(); err != nil {
-		t.Errorf("pathless role = %v", err)
-	}
 }
 
 func TestValidReceiversRejectInvalidValues(t *testing.T) {
@@ -86,6 +83,7 @@ func TestValidReceiversRejectInvalidValues(t *testing.T) {
 		{name: "resource roles", value: Resource{Name: "telemetry"}, want: "at least one role"},
 		{name: "resource action", value: Resource{Name: "telemetry", Roles: map[string]Role{"": role}}, want: "role action"},
 		{name: "role name", value: Role{Paths: role.Paths}, want: "role name"},
+		{name: "role paths", value: Role{Name: "telemetry:read"}, want: "at least one path"},
 		{name: "path relative", value: PathRule{Path: "api/v1", Methods: []string{"GET"}}, want: "start with /"},
 		{name: "path methods", value: PathRule{Path: "/api/v1"}, want: "at least one method"},
 		{name: "empty method", value: PathRule{Path: "/api/v1", Methods: []string{""}}, want: "methods[0]"},
@@ -130,19 +128,27 @@ func TestValidReceiversRejectInvalidValues(t *testing.T) {
 	}
 }
 
-func TestAPIValidAllowsPathlessRolesWithoutRouteSources(t *testing.T) {
-	config := loadAPI(t, "testdata/api.yaml")
-	role := config.Resources[0].Roles["read"]
-	role.Paths = nil
-	config.Resources[0].Roles["read"] = role
-	config.DataSources.MethodSource = SourceList{}
-	config.DataSources.PathSource = SourceList{}
-	if err := config.Valid(); err != nil {
-		t.Errorf("API.Valid() = %v, want a valid pathless role", err)
+func TestAPIValidRejectsMissingRolePaths(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		paths []PathRule
+	}{
+		{name: "omitted"},
+		{name: "empty", paths: []PathRule{}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			config := loadAPI(t, "testdata/api.yaml")
+			role := config.Resources[0].Roles["read"]
+			role.Paths = test.paths
+			config.Resources[0].Roles["read"] = role
+			if err := config.Valid(); err == nil || !strings.Contains(err.Error(), "role must have at least one path") {
+				t.Errorf("API.Valid() = %v, want a missing role path error", err)
+			}
+		})
 	}
 }
 
-func TestAPIValidRequiresRouteSourcesWhenPathsExist(t *testing.T) {
+func TestAPIValidRequiresRouteSources(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		change func(*API)
@@ -158,18 +164,6 @@ func TestAPIValidRequiresRouteSourcesWhenPathsExist(t *testing.T) {
 				t.Errorf("API.Valid() = %v, want %q", err, test.want)
 			}
 		})
-	}
-}
-
-func TestAPIValidChecksOptionalRouteSources(t *testing.T) {
-	config := loadAPI(t, "testdata/api.yaml")
-	role := config.Resources[0].Roles["read"]
-	role.Paths = nil
-	config.Resources[0].Roles["read"] = role
-	config.DataSources.PathSource = SourceList{}
-	config.DataSources.MethodSource = SourceList{AnyOf: DataSourceList{}}
-	if err := config.Valid(); err == nil || !strings.Contains(err.Error(), "data_sources: method_source: any_of must have at least one source") {
-		t.Errorf("API.Valid() = %v, want an empty optional source error", err)
 	}
 }
 

@@ -4,21 +4,11 @@ This is a Go scaffold for Envoy's v3 external authorization gRPC service. Every 
 
 ## Example API mapping
 
-[example.api.yaml](example.api.yaml) groups upstream paths and HTTP methods under the read and write roles for metrics, logs, traces, alerts, and silences. Each role may list the paths and methods that require it; a path can appear under both roles with different methods. The paths are illustrative, and `{id}` represents one resource identifier. Envoy includes the upstream path and method in its `CheckRequest`.
+[example.api.yaml](example.api.yaml) groups upstream paths and HTTP methods under the read and write roles for metrics, logs, traces, alerts, and silences. Each role lists the paths and methods that require it; a path can appear under both roles with different methods. The paths are illustrative, and `{id}` represents one resource identifier. Envoy includes the upstream path and method in its `CheckRequest`.
 
 The `pkg/api` package defines the YAML API types. At startup, the server validates the API file and uses `internal/pkg/casbin.Compile` to convert role names, groups, and grants into a tenant-aware Casbin model and CSV policy. It loads the policy into an in-memory enforcer whose request is `Enforce(SubjectKey(subject), tenant, RoleKey(requiredRole))`. `internal/pkg/authz.ResolveInputs` can now resolve an Envoy `CheckRequest` into a tenant, role key, and subject keys using the configured data sources, routes, and JWT claim mappings. `Check` still allows every request until these inputs are connected to Casbin enforcement.
 
-Set `attributes.context_extensions["role"]` to a role name such as `metrics:read` to select it directly. A non-empty role takes precedence over method and path, even if the name is not configured. The compiled Casbin policy rejects unknown roles once `Check` uses it. When the value is missing or empty, role resolution uses the configured method and path sources. Supply the extension from trusted Envoy configuration because it overrides route matching. Roles used only through the context extension can omit `paths`:
-
-```yaml
-resources:
-  - name: metrics
-    roles:
-      read:
-        name: "metrics:read"
-```
-
-If no roles have paths, `data_sources` can omit `method_source` and `path_source`. Both sources remain required when any role has paths. Tenant and JWT payload sources are always required.
+Set `attributes.context_extensions["role"]` to a role name such as `metrics:read` to select it directly. A non-empty role takes precedence over method and path, even if the name is not configured. The compiled Casbin policy rejects unknown roles once `Check` uses it. When the value is missing or empty, role resolution uses the configured method and path sources. Supply the extension from trusted Envoy configuration because it overrides route matching. Every configured role still requires at least one path, and all four data source lists remain required.
 
 `request_attribute` supports `request.http.method`, `request.http.path`, and `request.url_path` (the path without its query string). JWT payload sources accept a JSON object string or an object in Envoy dynamic metadata. Envoy must verify the JWT before supplying its claims; the resolver requires an exact match between the `iss` claim and a configured role mapping issuer.
 
