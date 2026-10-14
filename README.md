@@ -28,7 +28,8 @@ and subject keys from a `CheckRequest`. It uses the configured data
 sources and JWT claim mappings. The `Check` handler does not use the
 enforcer yet. It allows every request.
 
-For a direct gRPC query, set these `CheckRequest` context extensions:
+For a direct gRPC query, supply a tenant and JWT payload through the
+configured sources. Set these `CheckRequest` context extensions:
 
 - `attributes.context_extensions["resource"]`: `metrics`
 - `attributes.context_extensions["action"]`: `read`
@@ -47,10 +48,12 @@ a route and its role. Each `any_of` list uses the first value that is
 not empty. The resolver reads only configured sources. It does not
 treat the `role` context extension as a special input.
 
-The resource and action source lists are optional, but you must
-configure both or neither. Every role must define at least one path.
-The tenant, method, path, and JWT payload source lists are required.
-Both request types use the same tenant and JWT subject resolution.
+The tenant and JWT payload source lists are always required. The method
+and path source lists form one optional pair. The resource and action
+source lists form another optional pair. Configure at least one
+complete pair. Roles need paths only when you have no resource and
+action source pair. Both request types use the configured tenant and
+JWT payload sources.
 
 The `request_attribute` source supports `request.http.method`,
 `request.http.path`, and `request.url_path`. The `request.url_path`

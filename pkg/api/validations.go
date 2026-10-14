@@ -68,6 +68,15 @@ func (a API) Valid() error {
 	if err := a.DataSources.Valid(); err != nil {
 		return fmt.Errorf("data_sources: %w", err)
 	}
+	if a.DataSources.ResourceSource == nil {
+		for i, resource := range a.Resources {
+			for _, action := range slices.Sorted(maps.Keys(resource.Roles)) {
+				if len(resource.Roles[action].Paths) == 0 {
+					return fmt.Errorf("resources[%d]: role action %q: role must have at least one path", i, action)
+				}
+			}
+		}
+	}
 	return nil
 }
 
@@ -90,13 +99,10 @@ func (r Resource) Valid() error {
 	return nil
 }
 
-// Valid checks the role name and route rules.
+// Valid checks the role name and any route rules.
 func (r Role) Valid() error {
 	if err := required("role name", r.Name); err != nil {
 		return err
-	}
-	if len(r.Paths) == 0 {
-		return errors.New("role must have at least one path")
 	}
 	for i, path := range r.Paths {
 		if err := path.Valid(); err != nil {
@@ -222,36 +228,44 @@ func (s SubjectRef) Valid() error {
 	return required("subject ID", s.ID)
 }
 
-// Valid checks the required sources and the optional direct request sources.
+// Valid checks required sources and both optional request source pairs.
 func (d DataSources) Valid() error {
-	sources := []struct {
+	if err := d.TenantSource.Valid(); err != nil {
+		return fmt.Errorf("%s: %w", TenantSourceName, err)
+	}
+	if err := d.JWTPayloadSource.Valid(); err != nil {
+		return fmt.Errorf("%s: %w", JWTPayloadSourceName, err)
+	}
+	if d.MethodSource == nil && d.PathSource != nil {
+		return errors.New("method_source must be configured with path_source")
+	}
+	if d.PathSource == nil && d.MethodSource != nil {
+		return errors.New("path_source must be configured with method_source")
+	}
+	if d.ResourceSource == nil && d.ActionSource != nil {
+		return errors.New("resource_source must be configured with action_source")
+	}
+	if d.ActionSource == nil && d.ResourceSource != nil {
+		return errors.New("action_source must be configured with resource_source")
+	}
+	if d.MethodSource == nil && d.ResourceSource == nil {
+		return errors.New("at least one source pair is required: method_source/path_source or resource_source/action_source")
+	}
+	for _, source := range []struct {
 		name string
-		list SourceList
+		list *SourceList
 	}{
-		{name: TenantSourceName, list: d.TenantSource},
 		{name: MethodSourceName, list: d.MethodSource},
 		{name: PathSourceName, list: d.PathSource},
-		{name: JWTPayloadSourceName, list: d.JWTPayloadSource},
-	}
-	for _, source := range sources {
+		{name: ResourceSourceName, list: d.ResourceSource},
+		{name: ActionSourceName, list: d.ActionSource},
+	} {
+		if source.list == nil {
+			continue
+		}
 		if err := source.list.Valid(); err != nil {
 			return fmt.Errorf("%s: %w", source.name, err)
 		}
-	}
-	if d.ResourceSource == nil && d.ActionSource == nil {
-		return nil
-	}
-	if d.ResourceSource == nil {
-		return errors.New("resource_source must be configured with action_source")
-	}
-	if d.ActionSource == nil {
-		return errors.New("action_source must be configured with resource_source")
-	}
-	if err := d.ResourceSource.Valid(); err != nil {
-		return fmt.Errorf("%s: %w", ResourceSourceName, err)
-	}
-	if err := d.ActionSource.Valid(); err != nil {
-		return fmt.Errorf("%s: %w", ActionSourceName, err)
 	}
 	return nil
 }

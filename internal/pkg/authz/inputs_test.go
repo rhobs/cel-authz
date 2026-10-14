@@ -126,6 +126,76 @@ func TestResolveInputsDirectResourceAction(t *testing.T) {
 	}
 }
 
+func TestResolveInputsDirectRequiresJWT(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		directOnly bool
+	}{
+		{name: "direct only", directOnly: true},
+		{name: "both pairs"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			config := loadInputsConfig(t)
+			if test.directOnly {
+				config.DataSources.MethodSource = nil
+				config.DataSources.PathSource = nil
+				for action, role := range config.Resources[0].Roles {
+					role.Paths = nil
+					config.Resources[0].Roles[action] = role
+				}
+			}
+			if err := config.Valid(); err != nil {
+				t.Fatalf("validate direct config: %v", err)
+			}
+			request := newInputRequest()
+			request.Attributes.Request = nil
+			request.Attributes.ContextExtensions["resource"] = "telemetry"
+			request.Attributes.ContextExtensions["action"] = "read"
+
+			inputs, err := ResolveInputs(config, request)
+			if err != nil {
+				t.Fatalf("ResolveInputs() error = %v", err)
+			}
+			assertInputs(t, inputs, "prod", "telemetry:read", []api.SubjectRef{
+				{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
+			})
+			if test.directOnly {
+				if _, _, err := casbin.Compile(config); err != nil {
+					t.Fatalf("compile direct-only config: %v", err)
+				}
+			}
+			delete(request.Attributes.ContextExtensions, "jwt_payload")
+			if _, err := ResolveInputs(config, request); err == nil || !strings.Contains(err.Error(), "jwt_payload_source: no non-empty source") {
+				t.Fatalf("ResolveInputs() without JWT = %v", err)
+			}
+			request.Attributes.MetadataContext = &corev3.Metadata{FilterMetadata: map[string]*structpb.Struct{
+				"envoy.filters.http.jwt_authn": mustStruct(t, map[string]any{
+					"authz_test": map[string]any{"iss": "https://idp.example.test/", "organization_id": "org/acme"},
+				}),
+			}}
+			inputs, err = ResolveInputs(config, request)
+			if err != nil {
+				t.Fatalf("ResolveInputs() with JWT metadata error = %v", err)
+			}
+			assertInputs(t, inputs, "prod", "telemetry:read", []api.SubjectRef{
+				{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
+			})
+			delete(request.Attributes.ContextExtensions, "tenant")
+			if _, err := ResolveInputs(config, request); err == nil || !strings.Contains(err.Error(), "tenant_source: no non-empty source") {
+				t.Fatalf("ResolveInputs() without tenant = %v", err)
+			}
+			if test.directOnly {
+				request.Attributes.ContextExtensions["tenant"] = "prod"
+				delete(request.Attributes.ContextExtensions, "resource")
+				delete(request.Attributes.ContextExtensions, "action")
+				if _, err := ResolveInputs(config, request); err == nil || !strings.Contains(err.Error(), "resource and action must both be provided") {
+					t.Fatalf("ResolveInputs() without resource/action = %v", err)
+				}
+			}
+		})
+	}
+}
+
 func TestResolveInputsDirectUsesConfiguredSourcesAndRoleName(t *testing.T) {
 	config := loadInputsConfig(t)
 	config.DataSources.ResourceSource = &api.SourceList{AnyOf: []api.DataSource{

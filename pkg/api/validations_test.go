@@ -66,6 +66,9 @@ func TestValidReceivers(t *testing.T) {
 	if err := (Group{Name: "empty", Namespace: "local"}).Valid(); err != nil {
 		t.Errorf("empty local group = %v", err)
 	}
+	if err := (Role{Name: "telemetry:read"}).Valid(); err != nil {
+		t.Errorf("role without routes = %v", err)
+	}
 }
 
 func TestValidReceiversRejectInvalidValues(t *testing.T) {
@@ -83,7 +86,6 @@ func TestValidReceiversRejectInvalidValues(t *testing.T) {
 		{name: "resource roles", value: Resource{Name: "telemetry"}, want: "at least one role"},
 		{name: "resource action", value: Resource{Name: "telemetry", Roles: map[string]Role{"": role}}, want: "role action"},
 		{name: "role name", value: Role{Paths: role.Paths}, want: "role name"},
-		{name: "role paths", value: Role{Name: "telemetry:read"}, want: "at least one path"},
 		{name: "path relative", value: PathRule{Path: "api/v1", Methods: []string{"GET"}}, want: "start with /"},
 		{name: "path methods", value: PathRule{Path: "/api/v1"}, want: "at least one method"},
 		{name: "empty method", value: PathRule{Path: "/api/v1", Methods: []string{""}}, want: "methods[0]"},
@@ -138,6 +140,8 @@ func TestAPIValidRejectsMissingRolePaths(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config := loadAPI(t, "testdata/api.yaml")
+			config.DataSources.ResourceSource = nil
+			config.DataSources.ActionSource = nil
 			role := config.Resources[0].Roles["read"]
 			role.Paths = test.paths
 			config.Resources[0].Roles["read"] = role
@@ -148,19 +152,83 @@ func TestAPIValidRejectsMissingRolePaths(t *testing.T) {
 	}
 }
 
-func TestAPIValidRequiresRouteSources(t *testing.T) {
+func TestAPIValidAllowsDirectRolesWithoutPaths(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		directOnly bool
+	}{
+		{name: "direct only", directOnly: true},
+		{name: "both pairs"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			config := loadAPI(t, "testdata/api.yaml")
+			if test.directOnly {
+				config.DataSources.MethodSource = nil
+				config.DataSources.PathSource = nil
+			}
+			role := config.Resources[0].Roles["read"]
+			role.Paths = nil
+			config.Resources[0].Roles["read"] = role
+			if err := config.Valid(); err != nil {
+				t.Errorf("API.Valid() = %v", err)
+			}
+		})
+	}
+}
+
+func TestAPIValidRequestSources(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		change func(*API)
 		want   string
 	}{
-		{name: "method source", change: func(config *API) { config.DataSources.MethodSource = SourceList{} }, want: "data_sources: method_source"},
-		{name: "path source", change: func(config *API) { config.DataSources.PathSource = SourceList{} }, want: "data_sources: path_source"},
+		{name: "route pair omitted", change: func(config *API) {
+			config.DataSources.MethodSource = nil
+			config.DataSources.PathSource = nil
+		}},
+		{name: "direct only without tenant", change: func(config *API) {
+			config.DataSources.MethodSource = nil
+			config.DataSources.PathSource = nil
+			config.DataSources.TenantSource = SourceList{}
+		}, want: "tenant_source: any_of must have at least one source"},
+		{name: "direct only without JWT", change: func(config *API) {
+			config.DataSources.MethodSource = nil
+			config.DataSources.PathSource = nil
+			config.DataSources.JWTPayloadSource = SourceList{}
+		}, want: "jwt_payload_source: any_of must have at least one source"},
+		{name: "no source pair", change: func(config *API) {
+			config.DataSources.MethodSource = nil
+			config.DataSources.PathSource = nil
+			config.DataSources.ResourceSource = nil
+			config.DataSources.ActionSource = nil
+		}, want: "at least one source pair is required"},
+		{name: "method source missing", change: func(config *API) {
+			config.DataSources.MethodSource = nil
+		}, want: "method_source must be configured with path_source"},
+		{name: "path source missing", change: func(config *API) {
+			config.DataSources.PathSource = nil
+		}, want: "path_source must be configured with method_source"},
+		{name: "method source empty", change: func(config *API) {
+			config.DataSources.MethodSource = &SourceList{}
+		}, want: "method_source: any_of must have at least one source"},
+		{name: "path source empty", change: func(config *API) {
+			config.DataSources.PathSource = &SourceList{}
+		}, want: "path_source: any_of must have at least one source"},
+		{name: "both pairs without JWT", change: func(config *API) {
+			config.DataSources.JWTPayloadSource = SourceList{}
+		}, want: "jwt_payload_source: any_of must have at least one source"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config := loadAPI(t, "testdata/api.yaml")
 			test.change(&config)
-			if err := config.Valid(); err == nil || !strings.Contains(err.Error(), test.want) {
+			err := config.Valid()
+			if test.want == "" {
+				if err != nil {
+					t.Errorf("API.Valid() = %v, want valid config", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Errorf("API.Valid() = %v, want %q", err, test.want)
 			}
 		})

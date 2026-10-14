@@ -14,7 +14,7 @@ import (
 	"rhobs-authz-new/pkg/api"
 )
 
-// ResolvedInputs holds the values needed to check each resolved subject.
+// ResolvedInputs holds the tenant, required role, and resolved subjects.
 type ResolvedInputs struct {
 	Tenant      string
 	RoleKey     string
@@ -61,11 +61,11 @@ func resolveRequestedRole(config api.API, attributes *authv3.AttributeContext) (
 		if resourceValue == nil || actionValue == nil {
 			return "", errors.New("resource and action must both be provided for a direct check")
 		}
-		methodValue, _, err := selectOptionalSource(api.MethodSourceName, config.DataSources.MethodSource, attributes)
+		methodValue, _, err := selectConfiguredSource(api.MethodSourceName, config.DataSources.MethodSource, attributes)
 		if err != nil {
 			return "", err
 		}
-		pathValue, _, err := selectOptionalSource(api.PathSourceName, config.DataSources.PathSource, attributes)
+		pathValue, _, err := selectConfiguredSource(api.PathSourceName, config.DataSources.PathSource, attributes)
 		if err != nil {
 			return "", err
 		}
@@ -82,11 +82,14 @@ func resolveRequestedRole(config api.API, attributes *authv3.AttributeContext) (
 		}
 		return resolveResourceActionRole(config.Resources, resource, action)
 	}
-	method, err := resolveStringSource(api.MethodSourceName, config.DataSources.MethodSource, attributes)
+	if config.DataSources.MethodSource == nil || config.DataSources.PathSource == nil {
+		return "", errors.New("resource and action must both be provided for a direct check")
+	}
+	method, err := resolveStringSource(api.MethodSourceName, *config.DataSources.MethodSource, attributes)
 	if err != nil {
 		return "", err
 	}
-	path, err := resolveStringSource(api.PathSourceName, config.DataSources.PathSource, attributes)
+	path, err := resolveStringSource(api.PathSourceName, *config.DataSources.PathSource, attributes)
 	if err != nil {
 		return "", err
 	}

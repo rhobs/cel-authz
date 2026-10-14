@@ -8,9 +8,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// API is the YAML authorization configuration. Resources define protected
-// routes, role mappings define identity extraction, groups and grants define
-// access, and data sources select request inputs.
+// API is the YAML authorization configuration. Resources define roles and
+// optional routes, role mappings define identity extraction, groups and grants
+// define access, and data sources select request inputs.
 type API struct {
 	Resources    []Resource    `yaml:"resources"`
 	RoleMappings []RoleMapping `yaml:"role_mappings"`
@@ -26,7 +26,7 @@ type Resource struct {
 	Roles map[string]Role `yaml:"roles"`
 }
 
-// Role names a permission and lists the routes that require it.
+// Role names a permission and lists any routes that require it.
 type Role struct {
 	Name  string     `yaml:"name"`
 	Paths []PathRule `yaml:"paths"`
@@ -135,14 +135,16 @@ const (
 )
 
 // DataSources selects where request values and the JWT payload are read from.
-// ResourceSource and ActionSource are configured together for direct checks.
+// TenantSource and JWTPayloadSource are required. MethodSource and PathSource
+// form one optional pair; ResourceSource and ActionSource form another.
+// At least one pair is required.
 type DataSources struct {
 	TenantSource     SourceList  `yaml:"tenant_source"`
+	JWTPayloadSource SourceList  `yaml:"jwt_payload_source"`
+	MethodSource     *SourceList `yaml:"method_source,omitempty"`
+	PathSource       *SourceList `yaml:"path_source,omitempty"`
 	ResourceSource   *SourceList `yaml:"resource_source,omitempty"`
 	ActionSource     *SourceList `yaml:"action_source,omitempty"`
-	MethodSource     SourceList  `yaml:"method_source"`
-	PathSource       SourceList  `yaml:"path_source"`
-	JWTPayloadSource SourceList  `yaml:"jwt_payload_source"`
 }
 
 const (
@@ -161,8 +163,7 @@ const (
 )
 
 // SourceList tries sources in order and uses the first non-empty value.
-// Required inputs fail if no source has a non-empty value. Optional direct
-// inputs are absent in that case.
+// Request resolution fails if a required input has no non-empty value.
 type SourceList struct {
 	AnyOf DataSourceList `yaml:"any_of"`
 }
