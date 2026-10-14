@@ -1,6 +1,6 @@
 GO ?= go
 
-.PHONY: tools fmt lint build test test-unit test-integration update-golden
+.PHONY: tools fmt lint build test update-golden
 
 tools:
 	$(GO) tool golangci-lint version
@@ -16,13 +16,8 @@ build:
 	mkdir -p bin
 	$(GO) build -o bin/rhobs-authz ./cmd/rhobs-authz
 
-test-unit:
+test:
 	$(GO) test ./...
-
-test-integration:
-	$(GO) test -tags=integration ./...
-
-test: test-unit test-integration
 
 update-golden:
 	$(GO) test -count=1 ./internal/pkg/casbin -args -update

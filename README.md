@@ -84,4 +84,4 @@ Scrape `http://<pod-ip>:8080/metrics`. Readiness depends on the gRPC listener, n
 
 ## Development
 
-`make tools` builds the pinned golangci-lint Go tool. `make lint` checks formatting and runs the linter. `make test-unit` runs unit tests, `make test-integration` runs the tagged integration suite, and `make test` runs both. `make update-golden` refreshes the Casbin golden files in `internal/pkg/casbin/testdata`.
+`make tools` builds the pinned golangci-lint Go tool. `make lint` checks formatting and runs the linter. `make test` runs all tests, including the server integration test. `make update-golden` refreshes the Casbin golden files in `internal/pkg/casbin/testdata`.
