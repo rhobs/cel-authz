@@ -1,0 +1,91 @@
+resources:
+  - name: telemetry
+    roles:
+      read:
+        name: "telemetry:read"
+        paths:
+          - path: /api/v1/telemetry/{id}
+            methods: [GET, HEAD]
+          - path: /api/v1/telemetry
+            methods: [GET]
+      write:
+        name: "telemetry:write"
+        paths:
+          - path: /api/v1/telemetry
+            methods: [POST]
+
+role_mappings:
+  - type: jwt
+    name: primary
+    issuer: https://idp.example.test/
+    subjects:
+      - kind: principal
+        namespace: organization
+        claim: organization_id
+      - kind: principal
+        namespace: email
+        claim: email
+        when:
+          claim: email_verified
+          equals: true
+      - kind: group
+        namespace: role
+        claim: [realm_access, roles]
+        many: true
+  - type: jwt
+    name: secondary
+    issuer: https://idp.example.test/
+    subjects:
+      - kind: principal
+        namespace: user
+        claim: user_id
+
+groups:
+  - name: readers
+    namespace: local
+    members:
+      - kind: group
+        namespace: role
+        id: telemetry-reader
+
+grants:
+  - tenant: prod
+    subject:
+      kind: principal
+      namespace: organization
+      id: org/acme
+    role: "telemetry:read"
+  - tenant: prod
+    subject:
+      kind: group
+      namespace: local
+      id: readers
+    role: "telemetry:read"
+
+data_sources:
+  tenant_source:
+    any_of:
+      - type: context_extension
+        key: tenant
+      - type: dynamic_metadata
+        namespace: authz.test
+        key: tenant
+  method_source:
+    any_of:
+      - type: request_attribute
+        attribute: request.http.method
+      - type: context_extension
+        key: method
+  path_source:
+    any_of:
+      - type: request_attribute
+        attribute: request.url_path
+      - type: context_extension
+        key: path
+  jwt_payload_source:
+    any_of:
+      - type: context_extension
+        key: jwt_payload
+      - type: dynamic_metadata
+        namespace: envoy.filters.http.jwt_authn
+        key: authz_test

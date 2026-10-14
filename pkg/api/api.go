@@ -143,7 +143,7 @@ type DataSources struct {
 }
 
 // SourceList tries sources in order and uses the first non-empty value.
-// Authorization fails if no source has a non-empty value.
+// Resolution fails if no source has a non-empty value.
 type SourceList struct {
 	AnyOf DataSourceList `yaml:"any_of"`
 }
@@ -164,7 +164,8 @@ type ContextExtensionSource struct {
 	Key string `yaml:"key"`
 }
 
-// RequestAttributeSource reads a CheckRequest field or derived request value.
+// RequestAttributeSource reads request.http.method, request.http.path, or
+// the derived request.url_path value.
 type RequestAttributeSource struct {
 	Attribute string `yaml:"attribute"`
 }

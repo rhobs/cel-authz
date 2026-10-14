@@ -264,7 +264,15 @@ func (s ContextExtensionSource) Valid() error {
 
 // Valid checks the request attribute name.
 func (s RequestAttributeSource) Valid() error {
-	return required("request attribute", s.Attribute)
+	if err := required("request attribute", s.Attribute); err != nil {
+		return err
+	}
+	switch s.Attribute {
+	case "request.http.method", "request.http.path", "request.url_path":
+		return nil
+	default:
+		return fmt.Errorf("unsupported request attribute %q", s.Attribute)
+	}
 }
 
 // Valid checks the dynamic metadata namespace and key.

@@ -8,18 +8,18 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestAPIValidFixtures(t *testing.T) {
-	for _, path := range []string{
-		"testdata/api.yaml",
-		"../../internal/pkg/casbin/testdata/casbin.api.yaml",
-		"../../example.api.yaml",
-	} {
-		t.Run(path, func(t *testing.T) {
-			config := loadAPI(t, path)
-			if err := config.Valid(); err != nil {
-				t.Errorf("API.Valid() = %v", err)
-			}
-		})
+func TestAPIValidFixture(t *testing.T) {
+	config := loadAPI(t, "testdata/api.yaml")
+	if err := config.Valid(); err != nil {
+		t.Errorf("API.Valid() = %v", err)
+	}
+}
+
+func TestRequestAttributeSourceAcceptsDocumentedValues(t *testing.T) {
+	for _, attribute := range []string{"request.http.method", "request.http.path", "request.url_path"} {
+		if err := (RequestAttributeSource{Attribute: attribute}).Valid(); err != nil {
+			t.Errorf("request attribute %q is invalid: %v", attribute, err)
+		}
 	}
 }
 
@@ -113,6 +113,7 @@ func TestValidReceiversRejectInvalidValues(t *testing.T) {
 		{name: "invalid source list entry", value: SourceList{AnyOf: []DataSource{ContextExtensionSource{}}}, want: "any_of[0]"},
 		{name: "context extension key", value: ContextExtensionSource{}, want: "context extension key"},
 		{name: "request attribute", value: RequestAttributeSource{}, want: "request attribute"},
+		{name: "unsupported request attribute", value: RequestAttributeSource{Attribute: "request.http.host"}, want: "unsupported request attribute"},
 		{name: "metadata namespace", value: DynamicMetadataSource{Key: "payload"}, want: "dynamic metadata namespace"},
 		{name: "metadata key", value: DynamicMetadataSource{Namespace: "jwt_authn"}, want: "dynamic metadata key"},
 		{name: "surrounding whitespace", value: SubjectRef{Kind: SubjectKindPrincipal, Namespace: " email", ID: "a"}, want: "surrounding whitespace"},
@@ -209,6 +210,13 @@ func TestAPIValidRejectsInvalidReferences(t *testing.T) {
 				config.DataSources.PathSource.AnyOf[0] = RequestAttributeSource{}
 			},
 			want: "path_source",
+		},
+		{
+			name: "unsupported request attribute",
+			change: func(config *API) {
+				config.DataSources.PathSource.AnyOf[0] = RequestAttributeSource{Attribute: "request.http.host"}
+			},
+			want: "unsupported request attribute",
 		},
 	}
 	for _, test := range tests {

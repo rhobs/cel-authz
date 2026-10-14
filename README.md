@@ -6,7 +6,9 @@ This is a Go scaffold for Envoy's v3 external authorization gRPC service. Every 
 
 [example.api.yaml](example.api.yaml) groups upstream paths and HTTP methods under the read and write roles for metrics, logs, traces, alerts, and silences. Each role names the paths and methods that require it; a path can appear under both roles with different methods. The paths are illustrative, and `{id}` represents one resource identifier. Envoy includes the upstream path and method in its `CheckRequest`.
 
-The `pkg/api` package defines the YAML API types. At startup, the server validates the API file and uses `internal/pkg/casbin.Compile` to convert role names, groups, and grants into a tenant-aware Casbin model and CSV policy. It loads the policy into an in-memory enforcer whose request is `Enforce(SubjectKey(subject), tenant, RoleKey(requiredRole))`. Resolving a path and method to a required role, along with claim mappings and data sources, remains request-time work outside Casbin. `Check` still allows every request while that work is being built.
+The `pkg/api` package defines the YAML API types. At startup, the server validates the API file and uses `internal/pkg/casbin.Compile` to convert role names, groups, and grants into a tenant-aware Casbin model and CSV policy. It loads the policy into an in-memory enforcer whose request is `Enforce(SubjectKey(subject), tenant, RoleKey(requiredRole))`. `internal/pkg/authz.ResolveInputs` can now resolve an Envoy `CheckRequest` into a tenant, role key, and subject keys using the configured data sources, routes, and JWT claim mappings. `Check` still allows every request until these inputs are connected to Casbin enforcement.
+
+`request_attribute` supports `request.http.method`, `request.http.path`, and `request.url_path` (the path without its query string). JWT payload sources accept a JSON object string or an object in Envoy dynamic metadata. Envoy must verify the JWT before supplying its claims; the resolver requires an exact match between the `iss` claim and a configured role mapping issuer.
 
 ## Run
 
