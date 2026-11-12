@@ -3,40 +3,17 @@ package api
 import (
 	"errors"
 	"fmt"
-	"slices"
 
 	"gopkg.in/yaml.v3"
 )
 
-// API is the YAML authorization configuration. Resources define roles and
-// optional routes, role mappings define identity extraction, groups and grants
-// define access, and data sources select request inputs.
+// API is the YAML authorization configuration. Role mappings define identity
+// extraction, groups and grants define access, and data sources select inputs.
 type API struct {
-	Resources    []Resource    `yaml:"resources"`
 	RoleMappings []RoleMapping `yaml:"role_mappings"`
 	Groups       []Group       `yaml:"groups"`
 	Grants       []Grant       `yaml:"grants"`
 	DataSources  DataSources   `yaml:"data_sources"`
-}
-
-// Resource groups roles for one API resource. Role keys are action names such
-// as "read" and "write".
-type Resource struct {
-	Name  string          `yaml:"name"`
-	Roles map[string]Role `yaml:"roles"`
-}
-
-// Role names a permission and lists any routes that require it.
-type Role struct {
-	Name  string     `yaml:"name"`
-	Paths []PathRule `yaml:"paths"`
-}
-
-// PathRule pairs a URL path pattern with methods that require the role. A
-// placeholder such as {id} matches one path segment.
-type PathRule struct {
-	Path    string   `yaml:"path"`
-	Methods []string `yaml:"methods"`
 }
 
 // RoleMapping extracts subjects from a named identity source, such as a JWT
@@ -134,54 +111,19 @@ const (
 	SubjectKindGroup = "group"
 )
 
-// DataSources selects where tenant, JWT payload, and optional direct role
-// inputs are read from. ResourceSource and ActionSource are configured together.
-// HTTP method and path are read directly from the CheckRequest when needed.
+// DataSources selects the JWT claims and authorization attributes from filter
+// metadata.
 type DataSources struct {
-	TenantSource     SourceList  `yaml:"tenant_source"`
-	JWTPayloadSource SourceList  `yaml:"jwt_payload_source"`
-	ResourceSource   *SourceList `yaml:"resource_source,omitempty"`
-	ActionSource     *SourceList `yaml:"action_source,omitempty"`
+	JWT        DynamicMetadataSource `yaml:"jwt"`
+	Attributes AttributesSource      `yaml:"attributes"`
 }
 
 const (
-	// TenantSourceName is the YAML key for the tenant source.
-	TenantSourceName = "tenant_source"
-	// ResourceSourceName is the YAML key for the resource source.
-	ResourceSourceName = "resource_source"
-	// ActionSourceName is the YAML key for the action source.
-	ActionSourceName = "action_source"
-	// JWTPayloadSourceName is the YAML key for the JWT payload source.
-	JWTPayloadSourceName = "jwt_payload_source"
+	// JWTSourceName is the YAML key for JWT filter metadata.
+	JWTSourceName = "jwt"
+	// AttributesSourceName is the YAML key for authorization filter metadata.
+	AttributesSourceName = "attributes"
 )
-
-// SourceList tries sources in order and uses the first non-empty value.
-// Request resolution fails if a required input has no non-empty value.
-type SourceList struct {
-	AnyOf DataSourceList `yaml:"any_of"`
-}
-
-// DataSource is one way to read a value from an authorization request.
-// The supported types are ContextExtensionSource, RequestAttributeSource,
-// and DynamicMetadataSource.
-type DataSource interface {
-	Valid() error
-	isDataSource()
-}
-
-// DataSourceList holds the ordered alternatives in a source list.
-type DataSourceList []DataSource
-
-// ContextExtensionSource reads a value from context_extensions.
-type ContextExtensionSource struct {
-	Key string `yaml:"key"`
-}
-
-// RequestAttributeSource reads request.http.method, request.http.path, or
-// the derived request.url_path value.
-type RequestAttributeSource struct {
-	Attribute string `yaml:"attribute"`
-}
 
 // DynamicMetadataSource reads a value from metadata_context.
 type DynamicMetadataSource struct {
@@ -189,97 +131,11 @@ type DynamicMetadataSource struct {
 	Key       string `yaml:"key"`
 }
 
-const (
-	contextExtensionType = "context_extension"
-	requestAttributeType = "request_attribute"
-	dynamicMetadataType  = "dynamic_metadata"
-)
-
-type dataSourceYAML struct {
-	Type      string `yaml:"type"`
-	Attribute string `yaml:"attribute,omitempty"`
-	Namespace string `yaml:"namespace,omitempty"`
-	Key       string `yaml:"key,omitempty"`
-}
-
-// UnmarshalYAML selects a concrete source type from each entry's type field.
-func (s *DataSourceList) UnmarshalYAML(node *yaml.Node) error {
-	if node.Kind != yaml.SequenceNode {
-		return errors.New("any_of must be a list")
-	}
-	sources := make(DataSourceList, len(node.Content))
-	for i, entry := range node.Content {
-		source, err := decodeDataSource(entry)
-		if err != nil {
-			return fmt.Errorf("any_of[%d]: %w", i, err)
-		}
-		sources[i] = source
-	}
-	*s = sources
-	return nil
-}
-
-func decodeDataSource(node *yaml.Node) (DataSource, error) {
-	for node.Kind == yaml.AliasNode {
-		node = node.Alias
-	}
-	if node.Kind != yaml.MappingNode {
-		return nil, errors.New("data source must be a mapping")
-	}
-
-	var raw dataSourceYAML
-	if err := node.Decode(&raw); err != nil {
-		return nil, err
-	}
-
-	switch raw.Type {
-	case contextExtensionType:
-		if err := validDataSourceFields(node, raw.Type, "key"); err != nil {
-			return nil, err
-		}
-		return ContextExtensionSource{Key: raw.Key}, nil
-	case requestAttributeType:
-		if err := validDataSourceFields(node, raw.Type, "attribute"); err != nil {
-			return nil, err
-		}
-		return RequestAttributeSource{Attribute: raw.Attribute}, nil
-	case dynamicMetadataType:
-		if err := validDataSourceFields(node, raw.Type, "namespace", "key"); err != nil {
-			return nil, err
-		}
-		return DynamicMetadataSource{Namespace: raw.Namespace, Key: raw.Key}, nil
-	default:
-		return nil, fmt.Errorf("unsupported data source type %q", raw.Type)
-	}
-}
-
-func validDataSourceFields(node *yaml.Node, sourceType string, allowed ...string) error {
-	for i := 0; i < len(node.Content); i += 2 {
-		field := node.Content[i].Value
-		if field != "type" && !slices.Contains(allowed, field) {
-			return fmt.Errorf("%s cannot set %s", sourceType, field)
-		}
-	}
-	return nil
-}
-
-func (ContextExtensionSource) isDataSource() {}
-
-func (RequestAttributeSource) isDataSource() {}
-
-func (DynamicMetadataSource) isDataSource() {}
-
-// MarshalYAML writes the context extension discriminator with its key.
-func (s ContextExtensionSource) MarshalYAML() (any, error) {
-	return dataSourceYAML{Type: contextExtensionType, Key: s.Key}, nil
-}
-
-// MarshalYAML writes the request attribute discriminator with its attribute.
-func (s RequestAttributeSource) MarshalYAML() (any, error) {
-	return dataSourceYAML{Type: requestAttributeType, Attribute: s.Attribute}, nil
-}
-
-// MarshalYAML writes the dynamic metadata discriminator with its fields.
-func (s DynamicMetadataSource) MarshalYAML() (any, error) {
-	return dataSourceYAML{Type: dynamicMetadataType, Namespace: s.Namespace, Key: s.Key}, nil
+// AttributesSource reads the authorization object and maps its tenant and role
+// inputs to fields in that object.
+type AttributesSource struct {
+	Namespace string `yaml:"namespace"`
+	Key       string `yaml:"key"`
+	Role      string `yaml:"role"`
+	Tenant    string `yaml:"tenant"`
 }

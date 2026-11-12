@@ -6,63 +6,37 @@ whether to allow access.
 
 ## Example API mapping
 
-[example.api.yaml](example.api.yaml) defines read and write roles for
-metrics, logs, traces, alerts, and silences. Each role lists the HTTP
-paths and methods that require it. A path can require different roles
-for different methods. These paths are examples. `{id}` stands for one
-resource ID. Envoy sends the upstream path and method in its
-`CheckRequest`.
+[example.api.yaml](example.api.yaml) maps JWT claims to subjects and
+assigns roles to subjects or groups for each tenant. A role is supplied
+in the authorization attributes sent to the service.
 
 The `pkg/api` package defines the YAML API types. At startup, the server
 validates the API file. It uses `internal/pkg/casbin.Compile` to build
-a Casbin model and CSV policy from roles, groups, and grants. The model
-separates tenants. The server loads the policy into an enforcer in
-memory. The enforcer expects this request:
+a Casbin model and CSV policy from groups and grants. Grant role names
+define the roles in the policy. The model separates tenants. The server
+loads the policy into an enforcer in memory. The enforcer expects this
+request:
 
 ```text
 Enforce(SubjectKey(subject), tenant, RoleKey(requiredRole))
 ```
 
-`internal/pkg/authz.ResolveInputs` gets the tenant, required role key,
-and subject keys from a `CheckRequest`. It uses the configured data
-sources and JWT claim mappings. The `Check` handler checks each subject
-against the policy in memory. It allows the request when one subject has
-the required role in the tenant.
+`internal/pkg/authz.ResolveInputs` reads JWT claims and authorization
+attributes from filter metadata in a `CheckRequest`. It maps JWT claims
+to subjects and reads the tenant and role from the attributes object.
+The `Check` handler checks each subject against the policy in memory.
+It allows the request when one subject has the role in the tenant.
 
-For a direct gRPC query, supply a tenant and JWT payload through the
-configured sources. Set these `CheckRequest` context extensions:
+Configure `data_sources.jwt` with the namespace and key of the JWT
+claims in filter metadata. Configure `data_sources.attributes` with the
+namespace and key of an attributes object. The `role` and `tenant`
+settings name the fields in that object. For example, `role: role` reads
+the role from the `role` field, and `tenant: tenant_id` reads the tenant
+from the `tenant_id` field. Both values must be non-empty strings.
 
-- `attributes.context_extensions["resource"]`: `metrics`
-- `attributes.context_extensions["action"]`: `read`
-
-Configure `resource_source.any_of` and `action_source.any_of` to read
-these extensions, as the example shows. The resolver uses the name of
-the `read` role for the `metrics` resource. It does not match an HTTP
-route when both values are present, even if the request has an HTTP
-method and path.
-
-Resolution fails if the resource or action is unknown. It also fails
-if you send only one of these values.
-
-For a proxied request, omit the resource and action. The resolver reads
-`attributes.request.http.method` and `attributes.request.http.path`.
-It removes the query string from the path, then matches a route and its
-role. A missing method or path fails resolution. The resolver does not
-treat the `role` context extension as a special input.
-
-The tenant and JWT payload source lists are always required. Each
-`any_of` list uses the first value that is not empty. The resource and
-action source lists are optional, but you must configure both or
-neither. Roles need paths when you have no resource and action source
-pair. Both request types use the configured tenant and JWT payload
-sources.
-
-The `request_attribute` source supports `request.http.method`,
-`request.http.path`, and `request.url_path`. The `request.url_path`
-value is the path without its query string. A JWT payload source can
-read an object from Envoy dynamic metadata. It can also read a string
-that contains a JSON object. Envoy must verify the JWT before it sends
-the claims.
+The role value must match a role assigned by a grant for the tenant.
+Envoy must verify the JWT before it sends the claims. The JWT metadata
+value can be an object or a string that contains a JSON object.
 The `iss` claim must match a configured role mapping issuer exactly.
 
 ## Check results

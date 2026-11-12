@@ -32,22 +32,6 @@ func TestCompileRejectsInvalidReferences(t *testing.T) {
 		want   string
 	}{
 		{
-			name: "unknown role",
-			change: func(config *api.API) {
-				config.Grants[0].Role = "missing:read"
-			},
-			want: "unknown role",
-		},
-		{
-			name: "relative route",
-			change: func(config *api.API) {
-				role := config.Resources[0].Roles["read"]
-				role.Paths[0].Path = "api/v1/telemetry"
-				config.Resources[0].Roles["read"] = role
-			},
-			want: "path must start with /",
-		},
-		{
 			name: "unknown local group",
 			change: func(config *api.API) {
 				config.Grants[0].Subject.ID = "missing"

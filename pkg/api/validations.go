@@ -3,29 +3,12 @@ package api
 import (
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
 	"unicode"
 )
 
 // Valid checks the API configuration and references between its entries.
 func (a API) Valid() error {
-	resourceNames := make(map[string]struct{}, len(a.Resources))
-	roleNames := make(map[string]struct{})
-	for i, resource := range a.Resources {
-		if err := resource.Valid(); err != nil {
-			return fmt.Errorf("resources[%d]: %w", i, err)
-		}
-		if _, exists := resourceNames[resource.Name]; exists {
-			return fmt.Errorf("resources[%d]: duplicate resource name %q", i, resource.Name)
-		}
-		resourceNames[resource.Name] = struct{}{}
-		for _, role := range resource.Roles {
-			roleNames[role.Name] = struct{}{}
-		}
-	}
-
 	mappingNames := make(map[string]struct{}, len(a.RoleMappings))
 	for i, mapping := range a.RoleMappings {
 		if err := mapping.Valid(); err != nil {
@@ -55,9 +38,6 @@ func (a API) Valid() error {
 		if err := grant.Valid(); err != nil {
 			return fmt.Errorf("grants[%d]: %w", i, err)
 		}
-		if _, exists := roleNames[grant.Role]; !exists {
-			return fmt.Errorf("grants[%d]: unknown role %q", i, grant.Role)
-		}
 		if isLocalGroup(grant.Subject) {
 			if _, exists := groups[grant.Subject.ID]; !exists {
 				return fmt.Errorf("grants[%d]: unknown local group %q", i, grant.Subject.ID)
@@ -67,66 +47,6 @@ func (a API) Valid() error {
 
 	if err := a.DataSources.Valid(); err != nil {
 		return fmt.Errorf("data_sources: %w", err)
-	}
-	if a.DataSources.ResourceSource == nil {
-		for i, resource := range a.Resources {
-			for _, action := range slices.Sorted(maps.Keys(resource.Roles)) {
-				if len(resource.Roles[action].Paths) == 0 {
-					return fmt.Errorf("resources[%d]: role action %q: role must have at least one path", i, action)
-				}
-			}
-		}
-	}
-	return nil
-}
-
-// Valid checks the resource name and its action roles.
-func (r Resource) Valid() error {
-	if err := required("resource name", r.Name); err != nil {
-		return err
-	}
-	if len(r.Roles) == 0 {
-		return errors.New("resource must have at least one role")
-	}
-	for _, action := range slices.Sorted(maps.Keys(r.Roles)) {
-		if err := required("role action", action); err != nil {
-			return err
-		}
-		if err := r.Roles[action].Valid(); err != nil {
-			return fmt.Errorf("role action %q: %w", action, err)
-		}
-	}
-	return nil
-}
-
-// Valid checks the role name and any route rules.
-func (r Role) Valid() error {
-	if err := required("role name", r.Name); err != nil {
-		return err
-	}
-	for i, path := range r.Paths {
-		if err := path.Valid(); err != nil {
-			return fmt.Errorf("paths[%d]: %w", i, err)
-		}
-	}
-	return nil
-}
-
-// Valid checks the path pattern and its HTTP methods.
-func (p PathRule) Valid() error {
-	if err := required("path", p.Path); err != nil {
-		return err
-	}
-	if !strings.HasPrefix(p.Path, "/") {
-		return errors.New("path must start with /")
-	}
-	if len(p.Methods) == 0 {
-		return errors.New("path must have at least one method")
-	}
-	for i, method := range p.Methods {
-		if err := required("method", method); err != nil {
-			return fmt.Errorf("methods[%d]: %w", i, err)
-		}
 	}
 	return nil
 }
@@ -228,69 +148,26 @@ func (s SubjectRef) Valid() error {
 	return required("subject ID", s.ID)
 }
 
-// Valid checks required sources and the optional resource/action source pair.
+// Valid checks the two required filter metadata inputs.
 func (d DataSources) Valid() error {
-	if err := d.TenantSource.Valid(); err != nil {
-		return fmt.Errorf("%s: %w", TenantSourceName, err)
+	if err := d.JWT.Valid(); err != nil {
+		return fmt.Errorf("%s: %w", JWTSourceName, err)
 	}
-	if err := d.JWTPayloadSource.Valid(); err != nil {
-		return fmt.Errorf("%s: %w", JWTPayloadSourceName, err)
-	}
-	if d.ResourceSource == nil && d.ActionSource != nil {
-		return errors.New("resource_source must be configured with action_source")
-	}
-	if d.ActionSource == nil && d.ResourceSource != nil {
-		return errors.New("action_source must be configured with resource_source")
-	}
-	for _, source := range []struct {
-		name string
-		list *SourceList
-	}{
-		{name: ResourceSourceName, list: d.ResourceSource},
-		{name: ActionSourceName, list: d.ActionSource},
-	} {
-		if source.list == nil {
-			continue
-		}
-		if err := source.list.Valid(); err != nil {
-			return fmt.Errorf("%s: %w", source.name, err)
-		}
+	if err := d.Attributes.Valid(); err != nil {
+		return fmt.Errorf("%s: %w", AttributesSourceName, err)
 	}
 	return nil
 }
 
-// Valid checks that a source list has usable entries.
-func (s SourceList) Valid() error {
-	if len(s.AnyOf) == 0 {
-		return errors.New("any_of must have at least one source")
-	}
-	for i, source := range s.AnyOf {
-		if source == nil {
-			return fmt.Errorf("any_of[%d]: source must not be nil", i)
-		}
-		if err := source.Valid(); err != nil {
-			return fmt.Errorf("any_of[%d]: %w", i, err)
-		}
-	}
-	return nil
-}
-
-// Valid checks the context extension key.
-func (s ContextExtensionSource) Valid() error {
-	return required("context extension key", s.Key)
-}
-
-// Valid checks the request attribute name.
-func (s RequestAttributeSource) Valid() error {
-	if err := required("request attribute", s.Attribute); err != nil {
+// Valid checks the filter metadata location and required attribute mappings.
+func (s AttributesSource) Valid() error {
+	if err := (DynamicMetadataSource{Namespace: s.Namespace, Key: s.Key}).Valid(); err != nil {
 		return err
 	}
-	switch s.Attribute {
-	case "request.http.method", "request.http.path", "request.url_path":
-		return nil
-	default:
-		return fmt.Errorf("unsupported request attribute %q", s.Attribute)
+	if err := required("role attribute key", s.Role); err != nil {
+		return err
 	}
+	return required("tenant attribute key", s.Tenant)
 }
 
 // Valid checks the dynamic metadata namespace and key.

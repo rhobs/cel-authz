@@ -72,10 +72,6 @@ func TestPrepareAuthorizationLoadsCompiledPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare authorization: %v", err)
 	}
-	if len(authorization.api.Resources) == 0 {
-		t.Fatal("loaded API has no resources")
-	}
-
 	subject := casbin.SubjectKey(api.SubjectRef{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org-acme"})
 	for _, test := range []struct {
 		tenant string
@@ -105,10 +101,10 @@ func TestPrepareAuthorizationRejectsInvalidFiles(t *testing.T) {
 		want     string
 	}{
 		{name: "empty", want: "is empty"},
-		{name: "malformed YAML", contents: []byte("resources: [\n"), want: "decode API config"},
+		{name: "malformed YAML", contents: []byte("data_sources: [\n"), want: "decode API config"},
 		{name: "unknown field", contents: []byte("unknown: true\n"), want: "field unknown not found"},
-		{name: "multiple documents", contents: append(append([]byte(nil), valid...), []byte("\n---\nresources: []\n")...), want: "multiple YAML documents"},
-		{name: "unknown role", contents: []byte(strings.Replace(string(valid), `role: "metrics:read"`, `role: "missing:read"`, 1)), want: "unknown role"},
+		{name: "multiple documents", contents: append(append([]byte(nil), valid...), []byte("\n---\nrole_mappings: []\n")...), want: "multiple YAML documents"},
+		{name: "missing role attribute", contents: []byte(strings.Replace(string(valid), "    role: role", "    role: ''", 1)), want: "role attribute key"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -137,7 +133,7 @@ func TestRunRejectsInvalidAPIConfigBeforeListening(t *testing.T) {
 		GRPCAddr:      "invalid listen address",
 		HTTPAddr:      "invalid listen address",
 	})
-	if err == nil || !strings.Contains(err.Error(), "validate API config") || !strings.Contains(err.Error(), "tenant_source") {
+	if err == nil || !strings.Contains(err.Error(), "validate API config") || !strings.Contains(err.Error(), "jwt") {
 		t.Errorf("Run() error = %v, want API validation error before listening", err)
 	}
 }

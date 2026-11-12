@@ -1,77 +1,3 @@
-# resources define the API resources and their associated roles.
-# Role paths are optional when resource and action sources are configured.
-resources:
-  - name: metrics
-    roles:
-      read:
-        name: "metrics:read"
-        paths:
-          - path: /api/v1/metrics/query
-            methods: [GET, POST]
-      write:
-        name: "metrics:write"
-        paths:
-          - path: /api/v1/metrics/write
-            methods: [POST]
-
-  - name: logs
-    roles:
-      read:
-        name: "logs:read"
-        paths:
-          - path: /api/v1/logs/query
-            methods: [GET, POST]
-      write:
-        name: "logs:write"
-        paths:
-          - path: /api/v1/logs/push
-            methods: [POST]
-
-  - name: traces
-    roles:
-      read:
-        name: "traces:read"
-        paths:
-          - path: /api/v1/traces
-            methods: [GET]
-          - path: /api/v1/traces/{id}
-            methods: [GET]
-      write:
-        name: "traces:write"
-        paths:
-          - path: /api/v1/traces
-            methods: [POST]
-
-  - name: alerts
-    roles:
-      read:
-        name: "alerts:read"
-        paths:
-          - path: /api/v1/alerts
-            methods: [GET]
-      write:
-        name: "alerts:write"
-        paths:
-          - path: /api/v1/alerts
-            methods: [POST]
-
-  - name: silences
-    roles:
-      read:
-        name: "silences:read"
-        paths:
-          - path: /api/v1/silences
-            methods: [GET]
-          - path: /api/v1/silences/{id}
-            methods: [GET]
-      write:
-        name: "silences:write"
-        paths:
-          - path: /api/v1/silences
-            methods: [POST]
-          - path: /api/v1/silences/{id}
-            methods: [DELETE]
-
 # role_mappings map claims to subjects and groups.
 # A claim is a top-level key or a list of nested keys in the JWT payload.
 # The subject or group is identified by its kind, namespace, and ID.
@@ -195,32 +121,16 @@ grants:
       id: my-custom-trace-access-group
     role: "traces:read"
 
-# data_sources define how to extract tenant and subject information.
-# Each any_of list is checked in order; the first non-empty value is used.
-# Required inputs fail resolution if every source is missing or empty.
-# Tenant and JWT payload sources are always required.
-# Resource and action sources are optional, but must be configured together.
-# When both values are present, they select the role directly. Otherwise,
-# the resolver matches the method and path in the CheckRequest to a role.
-# The query string is removed before matching the path.
-# dynamic_metadata reads metadata_context.
+# data_sources select the two filter metadata inputs used for authorization.
+# jwt contains claims from the Envoy JWT authn filter.
+# attributes contains authorization inputs. The role input comes from its
+# role key, such as role: metrics:read.
 data_sources:
-  tenant_source:
-    any_of:
-      - type: context_extension
-        key: tenant
-  jwt_payload_source:
-    any_of:
-      - type: context_extension
-        key: jwt_payload
-      - type: dynamic_metadata
-        namespace: envoy.filters.http.jwt_authn
-        key: rhobs_authz
-  resource_source:
-    any_of:
-      - type: context_extension
-        key: resource
-  action_source:
-    any_of:
-      - type: context_extension
-        key: action
+  jwt:
+    namespace: envoy.filters.http.jwt_authn
+    key: rhobs_authz
+  attributes:
+    namespace: REPLACE_WITH_FILTER_METADATA_NAMESPACE
+    key: REPLACE_WITH_ATTRIBUTES_KEY
+    role: role
+    tenant: tenant_id

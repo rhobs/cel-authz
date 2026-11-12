@@ -39,7 +39,9 @@ func TestCheckAllowsAndRecordsTelemetry(t *testing.T) {
 		"Traceparent":   "00-11111111111111111111111111111111-2222222222222222-01",
 		"Authorization": "Bearer header-secret",
 	}
-	request.Attributes.ContextExtensions["jwt_payload"] = `{"iss":"https://idp.example.test/","organization_id":"org/acme","secret":"jwt-secret"}`
+	setInputJWT(t, request, map[string]any{
+		"iss": "https://idp.example.test/", "organization_id": "org/acme", "secret": "jwt-secret",
+	})
 
 	response, err := service.Check(ctx, request)
 	if err != nil {
@@ -103,13 +105,10 @@ func TestCheckAllowsAndRecordsTelemetry(t *testing.T) {
 	}
 }
 
-func TestCheckDirectResourceAction(t *testing.T) {
+func TestCheckUsesRoleAttribute(t *testing.T) {
 	config := loadInputsConfig(t)
 	service, exporter, _ := newTracedService(t, config, compiledEnforcer(t, config))
 	request := newInputRequest()
-	request.Attributes.Request = nil
-	request.Attributes.ContextExtensions["resource"] = "telemetry"
-	request.Attributes.ContextExtensions["action"] = "read"
 	response, err := service.Check(context.Background(), request)
 	if err != nil || response.GetOkResponse() == nil {
 		t.Fatalf("Check() = %v, %v, want allow", response, err)
@@ -124,7 +123,10 @@ func TestCheckAllowsLaterSubject(t *testing.T) {
 	config := loadInputsConfig(t)
 	service, exporter, _ := newTracedService(t, config, compiledEnforcer(t, config))
 	request := newInputRequest()
-	request.Attributes.ContextExtensions["jwt_payload"] = `{"iss":"https://idp.example.test/","email":"ungranted@example.test","email_verified":true,"realm_access":{"roles":["telemetry-reader"]},"private_claim":"jwt-secret"}`
+	setInputJWT(t, request, map[string]any{
+		"iss": "https://idp.example.test/", "email": "ungranted@example.test", "email_verified": true,
+		"realm_access": map[string]any{"roles": []any{"telemetry-reader"}}, "private_claim": "jwt-secret",
+	})
 	response, err := service.Check(context.Background(), request)
 	if err != nil || response.GetOkResponse() == nil {
 		t.Fatalf("Check() = %v, %v, want allow", response, err)
@@ -160,7 +162,7 @@ func TestCheckDeniesInvalidInputsAndMissingGrants(t *testing.T) {
 			name: "no grant",
 			request: func() *authv3.CheckRequest {
 				request := newInputRequest()
-				request.Attributes.ContextExtensions["tenant"] = "other"
+				setInputAttributes(t, request, map[string]any{"tenant_id": "other", "role": "telemetry:read"})
 				return request
 			},
 			body: "Access denied", reason: "no_grant",
@@ -169,46 +171,39 @@ func TestCheckDeniesInvalidInputsAndMissingGrants(t *testing.T) {
 			name: "missing tenant",
 			request: func() *authv3.CheckRequest {
 				request := newInputRequest()
-				delete(request.Attributes.ContextExtensions, "tenant")
+				setInputAttributes(t, request, map[string]any{"role": "telemetry:read"})
 				return request
 			},
-			body: "Invalid authorization context", reason: "invalid_context", wantError: "tenant_source: no non-empty source",
+			body: "Invalid authorization context", reason: "invalid_context", wantError: "attributes.tenant: value is required",
 		},
 		{
 			name: "missing JWT",
 			request: func() *authv3.CheckRequest {
 				request := newInputRequest()
-				delete(request.Attributes.ContextExtensions, "jwt_payload")
+				delete(request.Attributes.MetadataContext.FilterMetadata, "envoy.filters.http.jwt_authn")
 				return request
 			},
-			body: "Invalid authorization context", reason: "invalid_context", wantError: "jwt_payload_source: no non-empty source",
+			body: "Invalid authorization context", reason: "invalid_context", wantError: "jwt: no non-empty source",
 		},
 		{
 			name: "no usable subject",
 			request: func() *authv3.CheckRequest {
 				request := newInputRequest()
-				request.Attributes.ContextExtensions["jwt_payload"] = `{"iss":"https://idp.example.test/","email":"reader@example.test","email_verified":false}`
+				setInputJWT(t, request, map[string]any{
+					"iss": "https://idp.example.test/", "email": "reader@example.test", "email_verified": false,
+				})
 				return request
 			},
-			body: "Invalid authorization context", reason: "invalid_context", wantError: "jwt_payload_source: no usable subjects",
+			body: "Invalid authorization context", reason: "invalid_context", wantError: "jwt: no usable subjects",
 		},
 		{
-			name: "unknown route",
+			name: "missing role",
 			request: func() *authv3.CheckRequest {
 				request := newInputRequest()
-				request.Attributes.Request.Http.Path = "/unknown"
+				setInputAttributes(t, request, map[string]any{"tenant_id": "prod"})
 				return request
 			},
-			body: "Invalid authorization context", reason: "invalid_context", wantError: "no role matches method and path",
-		},
-		{
-			name: "incomplete direct check",
-			request: func() *authv3.CheckRequest {
-				request := newInputRequest()
-				request.Attributes.ContextExtensions["resource"] = "telemetry"
-				return request
-			},
-			body: "Invalid authorization context", reason: "invalid_context", wantError: "resource and action must both be provided",
+			body: "Invalid authorization context", reason: "invalid_context", wantError: "attributes.role: value is required",
 		},
 		{
 			name:      "nil request",
@@ -272,7 +267,10 @@ func TestCheckEnforcerErrorHardStops(t *testing.T) {
 	enforcer := &failingEnforcer{}
 	service, exporter, _ := newTracedService(t, config, enforcer)
 	request := newInputRequest()
-	request.Attributes.ContextExtensions["jwt_payload"] = `{"iss":"https://idp.example.test/","organization_id":"org/acme","email":"reader@example.test","email_verified":true}`
+	setInputJWT(t, request, map[string]any{
+		"iss": "https://idp.example.test/", "organization_id": "org/acme",
+		"email": "reader@example.test", "email_verified": true,
+	})
 	response, err := service.Check(context.Background(), request)
 	if err != nil {
 		t.Fatalf("Check() error = %v", err)

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	authv3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
@@ -36,15 +35,20 @@ func resolveInputsForCheck(config api.API, request *authv3.CheckRequest) (inputs
 	}
 	attributes := request.GetAttributes()
 
-	inputs.Tenant, err = resolveStringSource(api.TenantSourceName, config.DataSources.TenantSource, attributes)
+	metadata, err := resolveAttributeObject(config.DataSources.Attributes, attributes)
 	if err != nil {
 		return inputs, "", err
 	}
-	inputs.RoleKey, err = resolveRequestedRole(config, attributes)
+	inputs.Tenant, err = resolveAttributeString("tenant", config.DataSources.Attributes.Tenant, metadata)
 	if err != nil {
 		return inputs, "", err
 	}
-	claims, err := resolveClaims(config.DataSources.JWTPayloadSource, attributes)
+	role, err := resolveAttributeString("role", config.DataSources.Attributes.Role, metadata)
+	if err != nil {
+		return inputs, "", err
+	}
+	inputs.RoleKey = casbin.RoleKey(role)
+	claims, err := resolveClaims(config.DataSources.JWT, attributes)
 	if err != nil {
 		return inputs, "", err
 	}
@@ -53,173 +57,58 @@ func resolveInputsForCheck(config api.API, request *authv3.CheckRequest) (inputs
 	return inputs, issuer, err
 }
 
-func resolveRequestedRole(config api.API, attributes *authv3.AttributeContext) (string, error) {
-	resourceValue, resourceIndex, err := selectConfiguredSource(api.ResourceSourceName, config.DataSources.ResourceSource, attributes)
-	if err != nil {
-		return "", err
+func resolveAttributeObject(source api.AttributesSource, attributes *authv3.AttributeContext) (*structpb.Struct, error) {
+	value := valueFromMetadata(source.Namespace, source.Key, attributes)
+	if emptySourceValue(value) {
+		return nil, errors.New(api.AttributesSourceName + ": no non-empty source")
 	}
-	actionValue, actionIndex, err := selectConfiguredSource(api.ActionSourceName, config.DataSources.ActionSource, attributes)
-	if err != nil {
-		return "", err
+	object, ok := value.GetKind().(*structpb.Value_StructValue)
+	if !ok || object.StructValue == nil {
+		return nil, errors.New(api.AttributesSourceName + ": value must be an object")
 	}
-	if resourceValue != nil || actionValue != nil {
-		if resourceValue == nil || actionValue == nil {
-			return "", errors.New("resource and action must both be provided for a direct check")
-		}
-		resource, err := stringSourceValue(api.ResourceSourceName, resourceValue, resourceIndex)
-		if err != nil {
-			return "", err
-		}
-		action, err := stringSourceValue(api.ActionSourceName, actionValue, actionIndex)
-		if err != nil {
-			return "", err
-		}
-		return resolveResourceActionRole(config.Resources, resource, action)
-	}
-	httpRequest := attributes.GetRequest().GetHttp()
-	method := httpRequest.GetMethod()
-	if method == "" {
-		return "", errors.New("request.http.method: must not be empty")
-	}
-	if strings.TrimSpace(method) != method {
-		return "", errors.New("request.http.method: must not have surrounding whitespace")
-	}
-	path := httpRequest.GetPath()
-	if path == "" {
-		return "", errors.New("request.http.path: must not be empty")
-	}
-	if strings.TrimSpace(path) != path {
-		return "", errors.New("request.http.path: must not have surrounding whitespace")
-	}
-	return resolveRole(config.Resources, method, path)
+	return object.StructValue, nil
 }
 
-func resolveResourceActionRole(resources []api.Resource, resourceName, action string) (string, error) {
-	for _, resource := range resources {
-		if resource.Name != resourceName {
-			continue
-		}
-		role, exists := resource.Roles[action]
-		if !exists {
-			return "", fmt.Errorf("%s: unknown action %q for resource %q", api.ActionSourceName, action, resourceName)
-		}
-		return casbin.RoleKey(role.Name), nil
+func resolveAttributeString(name, key string, attributes *structpb.Struct) (string, error) {
+	value := attributes.GetFields()[key]
+	if emptySourceValue(value) {
+		return "", fmt.Errorf("%s.%s: value is required", api.AttributesSourceName, name)
 	}
-	return "", fmt.Errorf("%s: unknown resource %q", api.ResourceSourceName, resourceName)
-}
-
-func resolveStringSource(name string, sources api.SourceList, attributes *authv3.AttributeContext) (string, error) {
-	value, index, err := selectSource(name, sources, attributes)
-	if err != nil {
-		return "", err
-	}
-	return stringSourceValue(name, value, index)
-}
-
-func stringSourceValue(name string, value *structpb.Value, index int) (string, error) {
 	text, ok := value.GetKind().(*structpb.Value_StringValue)
 	if !ok {
-		return "", fmt.Errorf("%s.any_of[%d]: value must be a string", name, index)
+		return "", fmt.Errorf("%s.%s: value must be a string", api.AttributesSourceName, name)
 	}
 	if strings.TrimSpace(text.StringValue) != text.StringValue {
-		return "", fmt.Errorf("%s.any_of[%d]: value must not have surrounding whitespace", name, index)
+		return "", fmt.Errorf("%s.%s: value must not have surrounding whitespace", api.AttributesSourceName, name)
 	}
 	return text.StringValue, nil
 }
 
-func resolveClaims(sources api.SourceList, attributes *authv3.AttributeContext) (map[string]any, error) {
-	const name = api.JWTPayloadSourceName
-	value, index, err := selectSource(name, sources, attributes)
-	if err != nil {
-		return nil, err
+func resolveClaims(source api.DynamicMetadataSource, attributes *authv3.AttributeContext) (map[string]any, error) {
+	const name = api.JWTSourceName
+	value := valueFromMetadata(source.Namespace, source.Key, attributes)
+	if emptySourceValue(value) {
+		return nil, errors.New(name + ": no non-empty source")
 	}
 	var claims map[string]any
 	switch payload := value.GetKind().(type) {
 	case *structpb.Value_StringValue:
 		if err := json.Unmarshal([]byte(payload.StringValue), &claims); err != nil {
-			return nil, fmt.Errorf("%s.any_of[%d]: payload must be a JSON object", name, index)
+			return nil, fmt.Errorf("%s: payload must be a JSON object", name)
 		}
 	case *structpb.Value_StructValue:
 		claims = payload.StructValue.AsMap()
 	default:
-		return nil, fmt.Errorf("%s.any_of[%d]: payload must be an object or JSON object string", name, index)
+		return nil, fmt.Errorf("%s: payload must be an object or JSON object string", name)
 	}
 	if len(claims) == 0 {
-		return nil, fmt.Errorf("%s.any_of[%d]: payload must be a non-empty object", name, index)
+		return nil, fmt.Errorf("%s: payload must be a non-empty object", name)
 	}
 	return claims, nil
 }
 
-func selectSource(name string, sources api.SourceList, attributes *authv3.AttributeContext) (*structpb.Value, int, error) {
-	value, index, err := selectOptionalSource(name, sources, attributes)
-	if err != nil {
-		return nil, -1, err
-	}
-	if value == nil {
-		return nil, -1, fmt.Errorf("%s: no non-empty source", name)
-	}
-	return value, index, nil
-}
-
-func selectConfiguredSource(name string, sources *api.SourceList, attributes *authv3.AttributeContext) (*structpb.Value, int, error) {
-	if sources == nil {
-		return nil, -1, nil
-	}
-	return selectOptionalSource(name, *sources, attributes)
-}
-
-func selectOptionalSource(name string, sources api.SourceList, attributes *authv3.AttributeContext) (*structpb.Value, int, error) {
-	for index, source := range sources.AnyOf {
-		value, err := valueFromSource(source, attributes)
-		if err != nil {
-			return nil, -1, fmt.Errorf("%s.any_of[%d]: %w", name, index, err)
-		}
-		if !emptySourceValue(value) {
-			return value, index, nil
-		}
-	}
-	return nil, -1, nil
-}
-
-func valueFromSource(source api.DataSource, attributes *authv3.AttributeContext) (*structpb.Value, error) {
-	switch selected := source.(type) {
-	case api.ContextExtensionSource:
-		return structpb.NewStringValue(attributes.GetContextExtensions()[selected.Key]), nil
-	case *api.ContextExtensionSource:
-		if selected == nil {
-			return nil, errors.New("nil context extension source")
-		}
-		return valueFromSource(*selected, attributes)
-	case api.RequestAttributeSource:
-		var value string
-		httpRequest := attributes.GetRequest().GetHttp()
-		switch selected.Attribute {
-		case "request.http.method":
-			value = httpRequest.GetMethod()
-		case "request.http.path":
-			value = httpRequest.GetPath()
-		case "request.url_path":
-			value = urlPath(httpRequest.GetPath())
-		default:
-			return nil, fmt.Errorf("unsupported request attribute %q", selected.Attribute)
-		}
-		return structpb.NewStringValue(value), nil
-	case *api.RequestAttributeSource:
-		if selected == nil {
-			return nil, errors.New("nil request attribute source")
-		}
-		return valueFromSource(*selected, attributes)
-	case api.DynamicMetadataSource:
-		metadata := attributes.GetMetadataContext().GetFilterMetadata()[selected.Namespace]
-		return metadata.GetFields()[selected.Key], nil
-	case *api.DynamicMetadataSource:
-		if selected == nil {
-			return nil, errors.New("nil dynamic metadata source")
-		}
-		return valueFromSource(*selected, attributes)
-	default:
-		return nil, fmt.Errorf("unsupported data source %T", source)
-	}
+func valueFromMetadata(namespace, key string, attributes *authv3.AttributeContext) *structpb.Value {
+	return attributes.GetMetadataContext().GetFilterMetadata()[namespace].GetFields()[key]
 }
 
 func emptySourceValue(value *structpb.Value) bool {
@@ -237,63 +126,10 @@ func emptySourceValue(value *structpb.Value) bool {
 	}
 }
 
-func resolveRole(resources []api.Resource, method, path string) (string, error) {
-	path = urlPath(path)
-	if !strings.HasPrefix(path, "/") {
-		return "", errors.New("request.http.path: path must start with /")
-	}
-
-	var requiredRole string
-	for _, resource := range resources {
-		for _, role := range resource.Roles {
-			for _, rule := range role.Paths {
-				if !slices.Contains(rule.Methods, method) || !pathMatches(rule.Path, path) {
-					continue
-				}
-				if requiredRole != "" && requiredRole != role.Name {
-					return "", errors.New("multiple roles match method and path")
-				}
-				requiredRole = role.Name
-			}
-		}
-	}
-	if requiredRole == "" {
-		return "", errors.New("no role matches method and path")
-	}
-	return casbin.RoleKey(requiredRole), nil
-}
-
-func urlPath(path string) string {
-	path, _, _ = strings.Cut(path, "?")
-	return path
-}
-
-func pathMatches(pattern, path string) bool {
-	patternSegments := strings.Split(pattern, "/")
-	pathSegments := strings.Split(path, "/")
-	if len(patternSegments) != len(pathSegments) {
-		return false
-	}
-	for index, segment := range patternSegments {
-		if segment == pathSegments[index] {
-			continue
-		}
-		if !placeholder(segment) || pathSegments[index] == "" {
-			return false
-		}
-	}
-	return true
-}
-
-func placeholder(segment string) bool {
-	return len(segment) > 2 && segment[0] == '{' && segment[len(segment)-1] == '}' &&
-		!strings.ContainsAny(segment[1:len(segment)-1], "{}")
-}
-
 func resolveSubjects(mappings []api.RoleMapping, claims map[string]any) ([]string, error) {
 	issuer, ok := claims["iss"].(string)
 	if !ok || issuer == "" {
-		return nil, errors.New(api.JWTPayloadSourceName + ": iss claim must be a non-empty string")
+		return nil, errors.New(api.JWTSourceName + ": iss claim must be a non-empty string")
 	}
 
 	var subjectKeys []string
@@ -326,10 +162,10 @@ func resolveSubjects(mappings []api.RoleMapping, claims map[string]any) ([]strin
 		}
 	}
 	if !matchedIssuer {
-		return nil, errors.New(api.JWTPayloadSourceName + ": no role mapping matches iss claim")
+		return nil, errors.New(api.JWTSourceName + ": no role mapping matches iss claim")
 	}
 	if len(subjectKeys) == 0 {
-		return nil, errors.New(api.JWTPayloadSourceName + ": no usable subjects")
+		return nil, errors.New(api.JWTSourceName + ": no usable subjects")
 	}
 	return subjectKeys, nil
 }

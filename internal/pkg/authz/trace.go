@@ -32,7 +32,8 @@ func recordRequestTrace(span trace.Span, request *authv3.CheckRequest) {
 	if method := httpRequest.GetMethod(); method != "" {
 		span.SetAttributes(attribute.String("http.request.method", method))
 	}
-	if path := urlPath(httpRequest.GetPath()); path != "" {
+	path, _, _ := strings.Cut(httpRequest.GetPath(), "?")
+	if path != "" {
 		span.SetAttributes(attribute.String("url.path", path))
 	}
 }

@@ -1,29 +1,3 @@
-resources:
-  - name: metrics
-    roles:
-      read:
-        name: "metrics:read"
-        paths:
-          - path: /api/v1/metrics/query
-            methods: [GET, HEAD]
-          - path: /api/v1/metrics/{id}
-            methods: [GET]
-      write:
-        name: "metrics:write"
-        paths:
-          - path: /api/v1/metrics/query
-            methods: [POST]
-
-  - name: logs
-    roles:
-      read:
-        name: "logs:read"
-        paths:
-          - path: /api/v1/logs/{id}
-            methods: [GET]
-      write:
-        name: "logs:write"
-
 role_mappings:
   - type: jwt
     name: primary
@@ -123,25 +97,11 @@ grants:
     role: "metrics:write"
 
 data_sources:
-  tenant_source:
-    any_of:
-      - type: context_extension
-        key: tenant
-      - type: dynamic_metadata
-        namespace: authz.test
-        key: tenant
-  jwt_payload_source:
-    any_of:
-      - type: context_extension
-        key: jwt_payload
-      - type: dynamic_metadata
-        namespace: envoy.filters.http.jwt_authn
-        key: rhobs_authz
-  resource_source:
-    any_of:
-      - type: context_extension
-        key: resource
-  action_source:
-    any_of:
-      - type: context_extension
-        key: action
+  jwt:
+    namespace: envoy.filters.http.jwt_authn
+    key: rhobs_authz
+  attributes:
+    namespace: authz.test
+    key: attributes
+    role: role
+    tenant: tenant_id

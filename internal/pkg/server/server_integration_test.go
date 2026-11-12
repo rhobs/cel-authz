@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -144,30 +143,14 @@ func TestIntegrationChecksMetricsProbesAndOTLP(t *testing.T) {
 func integrationCheckScenarios() []checkScenario {
 	return []checkScenario{
 		{
-			name:    "principal route",
+			name:    "role from attributes",
 			allowed: true, reason: "matched_grant", role: metricsReadRole,
 			matchedSubject: organizationSubject, tenant: "prod-west",
 		},
 		{
-			name: "HEAD route",
-			change: func(_ *testing.T, request *authv3.CheckRequest) {
-				request.Attributes.Request.Http.Method = "HEAD"
-			},
-			allowed: true, reason: "matched_grant", role: metricsReadRole,
-			matchedSubject: organizationSubject,
-		},
-		{
-			name: "placeholder route and query string",
-			change: func(_ *testing.T, request *authv3.CheckRequest) {
-				request.Attributes.Request.Http.Path = "/api/v1/metrics/42?token=query-secret"
-			},
-			allowed: true, reason: "matched_grant", role: metricsReadRole,
-			matchedSubject: organizationSubject, path: "/api/v1/metrics/42",
-		},
-		{
-			name: "later JWT group subject",
+			name: "role grant for JWT group",
 			change: func(t *testing.T, request *authv3.CheckRequest) {
-				request.Attributes.Request.Http.Method = "POST"
+				setIntegrationAttribute(request, "role", "metrics:write")
 				setIntegrationJWT(t, request, map[string]any{
 					"iss":             "https://idp.example.test/",
 					"organization_id": "org/other",
@@ -187,7 +170,7 @@ func integrationCheckScenarios() []checkScenario {
 		{
 			name: "nested local group",
 			change: func(t *testing.T, request *authv3.CheckRequest) {
-				request.Attributes.Request.Http.Path = "/api/v1/logs/log-1"
+				setIntegrationAttribute(request, "role", "logs:read")
 				setIntegrationJWT(t, request, map[string]any{
 					"iss":          "https://idp.example.test/",
 					"realm_access": map[string]any{"roles": []any{"logs-reader"}},
@@ -199,7 +182,7 @@ func integrationCheckScenarios() []checkScenario {
 		{
 			name: "local group principal",
 			change: func(t *testing.T, request *authv3.CheckRequest) {
-				request.Attributes.Request.Http.Path = "/api/v1/logs/log-1"
+				setIntegrationAttribute(request, "role", "logs:read")
 				setIntegrationJWT(t, request, map[string]any{
 					"iss": "https://idp.example.test/", "user_id": "u123",
 				})
@@ -230,9 +213,8 @@ func integrationCheckScenarios() []checkScenario {
 			issuer:         "https://partner.example.test/",
 		},
 		{
-			name: "fallback tenant and JSON JWT",
+			name: "attributes tenant and JSON JWT",
 			change: func(t *testing.T, request *authv3.CheckRequest) {
-				delete(request.Attributes.ContextExtensions, "tenant")
 				setIntegrationTenantMetadata(t, request, "prod-west")
 				setIntegrationJWT(t, request, "{\"iss\":\"https://idp.example.test/\",\"organization_id\":\"org/acme\"}")
 			},
@@ -240,30 +222,30 @@ func integrationCheckScenarios() []checkScenario {
 			matchedSubject: organizationSubject, tenant: "prod-west",
 		},
 		{
-			name: "first non-empty sources win",
+			name: "role and tenant come from attributes",
 			change: func(t *testing.T, request *authv3.CheckRequest) {
 				request.Attributes.Request.Http.Method = "POST"
 				request.Attributes.Request.Http.Path = "/api/v1/metrics/query?token=query-secret"
 				request.Attributes.Request.Http.Headers = map[string]string{
 					"Authorization": "Bearer header-secret",
 				}
-				setIntegrationTenantMetadata(t, request, "sandbox")
-				setIntegrationJWTContext(t, request, map[string]any{
+				setIntegrationAttribute(request, "tenant_id", "sandbox")
+				setIntegrationAttribute(request, "role", "metrics:write")
+				setIntegrationJWT(t, request, map[string]any{
 					"iss": "https://idp.example.test/", "organization_id": "org/acme",
 					"realm_access": map[string]any{"roles": []any{"metrics-writer"}},
 					"private":      "jwt-secret",
 				})
 			},
 			allowed: true, reason: "matched_grant", role: metricsWriteRole,
-			matchedSubject: writerGroupSubject, tenant: "prod-west",
+			matchedSubject: organizationSubject, tenant: "sandbox",
 			path: "/api/v1/metrics/query",
 		},
 		{
-			name: "direct role without a route",
+			name: "direct role attribute without HTTP request",
 			change: func(t *testing.T, request *authv3.CheckRequest) {
 				request.Attributes.Request = nil
-				request.Attributes.ContextExtensions["resource"] = "logs"
-				request.Attributes.ContextExtensions["action"] = "write"
+				setIntegrationAttribute(request, "role", "logs:write")
 				setIntegrationJWT(t, request, map[string]any{
 					"iss": "https://idp.example.test/", "user_id": "direct-user",
 				})
@@ -272,35 +254,18 @@ func integrationCheckScenarios() []checkScenario {
 			matchedSubject: "subject/principal/user/direct-user", noHTTP: true,
 		},
 		{
-			name: "different role granted in sandbox",
-			change: func(_ *testing.T, request *authv3.CheckRequest) {
-				request.Attributes.ContextExtensions["tenant"] = "sandbox"
-				request.Attributes.Request.Http.Method = "POST"
-			},
-			allowed: true, reason: "matched_grant", role: metricsWriteRole,
-			matchedSubject: organizationSubject, tenant: "sandbox",
-		},
-		{
 			name: "role has no grant",
 			change: func(_ *testing.T, request *authv3.CheckRequest) {
-				request.Attributes.Request.Http.Method = "POST"
+				setIntegrationAttribute(request, "role", "does:not:exist")
 			},
-			reason: "no_grant", role: metricsWriteRole,
+			reason: "no_grant", role: "role/does:not:exist",
 		},
 		{
 			name: "grant is tenant scoped",
 			change: func(_ *testing.T, request *authv3.CheckRequest) {
-				request.Attributes.ContextExtensions["tenant"] = "sandbox"
+				setIntegrationAttribute(request, "tenant_id", "sandbox")
 			},
 			reason: "no_grant", role: metricsReadRole, tenant: "sandbox",
-		},
-		{
-			name: "direct inputs override HTTP route",
-			change: func(_ *testing.T, request *authv3.CheckRequest) {
-				request.Attributes.ContextExtensions["resource"] = "metrics"
-				request.Attributes.ContextExtensions["action"] = "write"
-			},
-			reason: "no_grant", role: metricsWriteRole,
 		},
 		{
 			name: "unverified email has no grant",
@@ -316,7 +281,7 @@ func integrationCheckScenarios() []checkScenario {
 		{
 			name: "missing tenant",
 			change: func(_ *testing.T, request *authv3.CheckRequest) {
-				delete(request.Attributes.ContextExtensions, "tenant")
+				setIntegrationAttribute(request, "tenant_id", nil)
 			},
 			reason: "invalid_context",
 		},
@@ -328,9 +293,9 @@ func integrationCheckScenarios() []checkScenario {
 			reason: "invalid_context", role: metricsReadRole,
 		},
 		{
-			name: "malformed preferred JWT",
+			name: "malformed JWT",
 			change: func(_ *testing.T, request *authv3.CheckRequest) {
-				request.Attributes.ContextExtensions["jwt_payload"] = "not-json-secret"
+				setIntegrationJWT(t, request, "not-json-secret")
 			},
 			reason: "invalid_context", role: metricsReadRole,
 		},
@@ -354,31 +319,9 @@ func integrationCheckScenarios() []checkScenario {
 			reason: "invalid_context", role: metricsReadRole,
 		},
 		{
-			name: "partial direct input",
+			name: "missing role",
 			change: func(_ *testing.T, request *authv3.CheckRequest) {
-				request.Attributes.ContextExtensions["resource"] = "metrics"
-			},
-			reason: "invalid_context",
-		},
-		{
-			name: "unknown direct action",
-			change: func(_ *testing.T, request *authv3.CheckRequest) {
-				request.Attributes.ContextExtensions["resource"] = "metrics"
-				request.Attributes.ContextExtensions["action"] = "delete"
-			},
-			reason: "invalid_context",
-		},
-		{
-			name: "unmatched HTTP method",
-			change: func(_ *testing.T, request *authv3.CheckRequest) {
-				request.Attributes.Request.Http.Method = "PATCH"
-			},
-			reason: "invalid_context",
-		},
-		{
-			name: "relative HTTP path",
-			change: func(_ *testing.T, request *authv3.CheckRequest) {
-				request.Attributes.Request.Http.Path = "api/v1/metrics/query"
+				setIntegrationAttribute(request, "role", nil)
 			},
 			reason: "invalid_context",
 		},
@@ -532,8 +475,10 @@ func (s *integrationServer) wait(t *testing.T) error {
 func newIntegrationRequest(t *testing.T) *authv3.CheckRequest {
 	t.Helper()
 	return &authv3.CheckRequest{Attributes: &authv3.AttributeContext{
-		ContextExtensions: map[string]string{"tenant": "prod-west"},
 		MetadataContext: &corev3.Metadata{FilterMetadata: map[string]*structpb.Struct{
+			"authz.test": newMetadataStruct(t, map[string]any{
+				"attributes": map[string]any{"tenant_id": "prod-west", "role": "metrics:read"},
+			}),
 			"envoy.filters.http.jwt_authn": newMetadataStruct(t, map[string]any{
 				"rhobs_authz": map[string]any{
 					"iss": "https://idp.example.test/", "organization_id": "org/acme",
@@ -552,19 +497,20 @@ func setIntegrationJWT(t *testing.T, request *authv3.CheckRequest, payload any) 
 		newMetadataStruct(t, map[string]any{"rhobs_authz": payload})
 }
 
-func setIntegrationJWTContext(t *testing.T, request *authv3.CheckRequest, claims map[string]any) {
-	t.Helper()
-	encoded, err := json.Marshal(claims)
-	if err != nil {
-		t.Fatalf("encode JWT claims: %v", err)
-	}
-	request.Attributes.ContextExtensions["jwt_payload"] = string(encoded)
-}
-
 func setIntegrationTenantMetadata(t *testing.T, request *authv3.CheckRequest, tenant any) {
 	t.Helper()
-	request.Attributes.MetadataContext.FilterMetadata["authz.test"] =
-		newMetadataStruct(t, map[string]any{"tenant": tenant})
+	setIntegrationAttribute(request, "tenant_id", tenant)
+}
+
+func setIntegrationAttribute(request *authv3.CheckRequest, key string, value any) {
+	metadata := request.Attributes.MetadataContext.FilterMetadata["authz.test"]
+	attributes := metadata.GetFields()["attributes"].GetStructValue().AsMap()
+	attributes[key] = value
+	updated, err := structpb.NewStruct(map[string]any{"attributes": attributes})
+	if err != nil {
+		panic(err)
+	}
+	request.Attributes.MetadataContext.FilterMetadata["authz.test"] = updated
 }
 
 func newMetadataStruct(t *testing.T, values map[string]any) *structpb.Struct {

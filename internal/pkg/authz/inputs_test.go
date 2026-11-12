@@ -17,18 +17,15 @@ import (
 
 const baseJWTPayload = `{"iss":"https://idp.example.test/","organization_id":"org/acme"}`
 
-func TestResolveInputsMapsContextClaimsToCasbinKeys(t *testing.T) {
+func TestResolveInputsReadsMetadataAttributesAndJWT(t *testing.T) {
 	config := loadInputsConfig(t)
 	request := newInputRequest()
-	request.Attributes.ContextExtensions["method"] = "POST"
-	request.Attributes.ContextExtensions["path"] = "/api/v1/telemetry"
-	request.Attributes.ContextExtensions["jwt_payload"] = `{"iss":"https://idp.example.test/","organization_id":"org/acme","email":"reader@example.test","email_verified":true,"realm_access":{"roles":["telemetry-reader","telemetry-reader","",12]},"user_id":"u123"}`
-	request.Attributes.MetadataContext = &corev3.Metadata{FilterMetadata: map[string]*structpb.Struct{
-		"authz.test": mustStruct(t, map[string]any{"tenant": "other"}),
-		"envoy.filters.http.jwt_authn": mustStruct(t, map[string]any{
-			"authz_test": map[string]any{"iss": "https://idp.example.test/", "organization_id": "other"},
-		}),
-	}}
+	setInputJWT(t, request, map[string]any{
+		"iss": "https://idp.example.test/", "organization_id": "org/acme",
+		"email": "reader@example.test", "email_verified": true,
+		"realm_access": map[string]any{"roles": []any{"telemetry-reader", "telemetry-reader", 12}},
+		"user_id":      "u123",
+	})
 
 	inputs, err := ResolveInputs(config, request)
 	if err != nil {
@@ -42,73 +39,30 @@ func TestResolveInputsMapsContextClaimsToCasbinKeys(t *testing.T) {
 	})
 }
 
-func TestResolveInputsUsesFallbackSourcesAndCompiledPolicy(t *testing.T) {
+func TestResolveInputsUsesConfiguredRoleAttribute(t *testing.T) {
 	config := loadInputsConfig(t)
-	request := &authv3.CheckRequest{Attributes: &authv3.AttributeContext{
-		ContextExtensions: map[string]string{
-			"tenant": "",
-		},
-		Request: &authv3.AttributeContext_Request{Http: &authv3.AttributeContext_HttpRequest{
-			Method: "GET", Path: "/api/v1/telemetry/42?view=full",
-		}},
-		MetadataContext: &corev3.Metadata{FilterMetadata: map[string]*structpb.Struct{
-			"authz.test": mustStruct(t, map[string]any{"tenant": "prod"}),
-			"envoy.filters.http.jwt_authn": mustStruct(t, map[string]any{
-				"authz_test": map[string]any{
-					"iss":          "https://idp.example.test/",
-					"realm_access": map[string]any{"roles": []any{"telemetry-reader"}},
-				},
-			}),
-		}},
-	}}
-
-	inputs, err := ResolveInputs(config, request)
-	if err != nil {
-		t.Fatalf("ResolveInputs() error = %v", err)
-	}
-	assertInputs(t, inputs, "prod", "telemetry:read", []api.SubjectRef{
-		{Kind: api.SubjectKindGroup, Namespace: "role", ID: "telemetry-reader"},
+	config.DataSources.Attributes.Role = "requested_role"
+	request := newInputRequest()
+	setInputAttributes(t, request, map[string]any{
+		"tenant_id": "prod", "requested_role": "telemetry:write",
 	})
 
-	model, policy, err := casbin.Compile(config)
-	if err != nil {
-		t.Fatalf("compile API config: %v", err)
-	}
-	enforcer, err := casbin.NewEnforcer(model, policy)
-	if err != nil {
-		t.Fatalf("load Casbin policy: %v", err)
-	}
-	for _, test := range []struct {
-		tenant string
-		want   bool
-	}{
-		{tenant: "prod", want: true},
-		{tenant: "other", want: false},
-	} {
-		allowed, err := enforcer.Enforce(inputs.SubjectKeys[0], test.tenant, inputs.RoleKey)
-		if err != nil {
-			t.Fatalf("Enforce() error = %v", err)
-		}
-		if allowed != test.want {
-			t.Errorf("Enforce() for tenant %q = %t, want %t", test.tenant, allowed, test.want)
-		}
-	}
-}
-
-func TestResolveInputsDirectResourceAction(t *testing.T) {
-	config := loadInputsConfig(t)
-	request := newInputRequest()
-	request.Attributes.Request = nil
-	request.Attributes.ContextExtensions["resource"] = "telemetry"
-	request.Attributes.ContextExtensions["action"] = "read"
-
 	inputs, err := ResolveInputs(config, request)
 	if err != nil {
 		t.Fatalf("ResolveInputs() error = %v", err)
 	}
-	assertInputs(t, inputs, "prod", "telemetry:read", []api.SubjectRef{
+	assertInputs(t, inputs, "prod", "telemetry:write", []api.SubjectRef{
 		{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
 	})
+}
+
+func TestResolveInputsRoleAttributeCompilesToPolicyCheck(t *testing.T) {
+	config := loadInputsConfig(t)
+	request := newInputRequest()
+	inputs, err := ResolveInputs(config, request)
+	if err != nil {
+		t.Fatalf("ResolveInputs() error = %v", err)
+	}
 
 	model, policy, err := casbin.Compile(config)
 	if err != nil {
@@ -120,383 +74,94 @@ func TestResolveInputsDirectResourceAction(t *testing.T) {
 	}
 	allowed, err := enforcer.Enforce(inputs.SubjectKeys[0], inputs.Tenant, inputs.RoleKey)
 	if err != nil {
-		t.Fatalf("enforce direct resource/action: %v", err)
+		t.Fatalf("enforce input role: %v", err)
 	}
 	if !allowed {
-		t.Error("direct resource/action did not resolve to the granted role")
+		t.Error("role from attributes did not match the grant")
 	}
 }
 
-func TestResolveInputsPrefersDirectResourceActionOverHTTP(t *testing.T) {
-	config := loadInputsConfig(t)
-	request := newInputRequest()
-	request.Attributes.ContextExtensions["resource"] = "telemetry"
-	request.Attributes.ContextExtensions["action"] = "write"
-
-	inputs, err := ResolveInputs(config, request)
-	if err != nil {
-		t.Fatalf("ResolveInputs() error = %v", err)
-	}
-	assertInputs(t, inputs, "prod", "telemetry:write", []api.SubjectRef{
-		{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
-	})
-}
-
-func TestResolveInputsDirectRequiresJWT(t *testing.T) {
-	for _, test := range []struct {
-		name         string
-		withoutPaths bool
+func TestResolveInputsRejectsInvalidAttributes(t *testing.T) {
+	tests := []struct {
+		name       string
+		attributes any
+		want       string
 	}{
-		{name: "with paths"},
-		{name: "without paths", withoutPaths: true},
+		{name: "missing attributes object", attributes: nil, want: "attributes: no non-empty source"},
+		{name: "attributes must be an object", attributes: "role=telemetry:read", want: "attributes: value must be an object"},
+		{name: "missing tenant", attributes: map[string]any{"role": "telemetry:read"}, want: "attributes.tenant: value is required"},
+		{name: "missing role", attributes: map[string]any{"tenant_id": "prod"}, want: "attributes.role: value is required"},
+		{name: "role must be a string", attributes: map[string]any{"tenant_id": "prod", "role": 3}, want: "attributes.role: value must be a string"},
+		{name: "tenant must be a string", attributes: map[string]any{"tenant_id": true, "role": "telemetry:read"}, want: "attributes.tenant: value must be a string"},
+		{name: "role rejects whitespace", attributes: map[string]any{"tenant_id": "prod", "role": " telemetry:read"}, want: "attributes.role: value must not have surrounding whitespace"},
+		{name: "tenant rejects whitespace", attributes: map[string]any{"tenant_id": " prod", "role": "telemetry:read"}, want: "attributes.tenant: value must not have surrounding whitespace"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request := newInputRequest()
+			if test.attributes == nil {
+				request.Attributes.MetadataContext.FilterMetadata["authz.test"] = mustStruct(t, map[string]any{})
+			} else {
+				request.Attributes.MetadataContext.FilterMetadata["authz.test"] = mustStruct(t, map[string]any{
+					"attributes": test.attributes,
+				})
+			}
+			if _, err := ResolveInputs(loadInputsConfig(t), request); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Errorf("ResolveInputs() error = %v, want %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestResolveInputsReadsJWTMetadataObjectOrJSON(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		payload any
+	}{
+		{name: "object", payload: map[string]any{"iss": "https://idp.example.test/", "organization_id": "org/acme"}},
+		{name: "JSON string", payload: baseJWTPayload},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			config := loadInputsConfig(t)
-			if test.withoutPaths {
-				for action, role := range config.Resources[0].Roles {
-					role.Paths = nil
-					config.Resources[0].Roles[action] = role
-				}
-			}
-			if err := config.Valid(); err != nil {
-				t.Fatalf("validate direct config: %v", err)
-			}
 			request := newInputRequest()
-			request.Attributes.Request = nil
-			request.Attributes.ContextExtensions["resource"] = "telemetry"
-			request.Attributes.ContextExtensions["action"] = "read"
-
-			inputs, err := ResolveInputs(config, request)
-			if err != nil {
+			setInputJWT(t, request, test.payload)
+			if _, err := ResolveInputs(loadInputsConfig(t), request); err != nil {
 				t.Fatalf("ResolveInputs() error = %v", err)
 			}
-			assertInputs(t, inputs, "prod", "telemetry:read", []api.SubjectRef{
-				{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
-			})
-			if test.withoutPaths {
-				if _, _, err := casbin.Compile(config); err != nil {
-					t.Fatalf("compile config without paths: %v", err)
-				}
-			}
-			delete(request.Attributes.ContextExtensions, "jwt_payload")
-			if _, err := ResolveInputs(config, request); err == nil || !strings.Contains(err.Error(), "jwt_payload_source: no non-empty source") {
-				t.Fatalf("ResolveInputs() without JWT = %v", err)
-			}
-			request.Attributes.MetadataContext = &corev3.Metadata{FilterMetadata: map[string]*structpb.Struct{
-				"envoy.filters.http.jwt_authn": mustStruct(t, map[string]any{
-					"authz_test": map[string]any{"iss": "https://idp.example.test/", "organization_id": "org/acme"},
-				}),
-			}}
-			inputs, err = ResolveInputs(config, request)
-			if err != nil {
-				t.Fatalf("ResolveInputs() with JWT metadata error = %v", err)
-			}
-			assertInputs(t, inputs, "prod", "telemetry:read", []api.SubjectRef{
-				{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
-			})
-			delete(request.Attributes.ContextExtensions, "tenant")
-			if _, err := ResolveInputs(config, request); err == nil || !strings.Contains(err.Error(), "tenant_source: no non-empty source") {
-				t.Fatalf("ResolveInputs() without tenant = %v", err)
-			}
-			if test.withoutPaths {
-				request.Attributes.ContextExtensions["tenant"] = "prod"
-				delete(request.Attributes.ContextExtensions, "resource")
-				delete(request.Attributes.ContextExtensions, "action")
-				if _, err := ResolveInputs(config, request); err == nil || !strings.Contains(err.Error(), "request.http.method: must not be empty") {
-					t.Fatalf("ResolveInputs() without resource/action = %v", err)
-				}
-			}
 		})
 	}
 }
 
-func TestResolveInputsDirectUsesConfiguredSourcesAndRoleName(t *testing.T) {
-	config := loadInputsConfig(t)
-	config.DataSources.ResourceSource = &api.SourceList{AnyOf: []api.DataSource{
-		api.ContextExtensionSource{Key: "preferred_resource"},
-		api.ContextExtensionSource{Key: "resource"},
-	}}
-	config.DataSources.ActionSource = &api.SourceList{AnyOf: []api.DataSource{
-		api.ContextExtensionSource{Key: "action"},
-		api.ContextExtensionSource{Key: "fallback_action"},
-	}}
-	role := config.Resources[0].Roles["read"]
-	role.Name = "telemetry:view"
-	config.Resources[0].Roles["read"] = role
-	for index := range config.Grants {
-		if config.Grants[index].Role == "telemetry:read" {
-			config.Grants[index].Role = "telemetry:view"
-		}
-	}
-	if err := config.Valid(); err != nil {
-		t.Fatalf("validate direct-check config: %v", err)
-	}
-	request := newInputRequest()
-	request.Attributes.Request = nil
-	request.Attributes.ContextExtensions["resource"] = "telemetry"
-	request.Attributes.ContextExtensions["action"] = "read"
-	request.Attributes.ContextExtensions["fallback_action"] = "write"
-	request.Attributes.ContextExtensions["role"] = "telemetry:write"
-
-	inputs, err := ResolveInputs(config, request)
-	if err != nil {
-		t.Fatalf("ResolveInputs() error = %v", err)
-	}
-	assertInputs(t, inputs, "prod", "telemetry:view", []api.SubjectRef{
-		{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
-	})
-}
-
-func TestResolveInputsIgnoresUnconfiguredInputs(t *testing.T) {
-	config := loadInputsConfig(t)
-	config.DataSources.ResourceSource = nil
-	config.DataSources.ActionSource = nil
-	request := newInputRequest()
-	request.Attributes.ContextExtensions["resource"] = "missing"
-	request.Attributes.ContextExtensions["action"] = "write"
-	request.Attributes.ContextExtensions["role"] = "telemetry:write"
-
-	inputs, err := ResolveInputs(config, request)
-	if err != nil {
-		t.Fatalf("ResolveInputs() error = %v", err)
-	}
-	assertInputs(t, inputs, "prod", "telemetry:read", []api.SubjectRef{
-		{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
-	})
-}
-
-func TestResolveInputsRejectsInvalidDirectInputs(t *testing.T) {
+func TestResolveInputsRejectsInvalidJWTMetadata(t *testing.T) {
 	tests := []struct {
-		name   string
-		change func(*authv3.CheckRequest)
-		want   string
+		name    string
+		payload any
+		want    string
 	}{
-		{name: "resource without action", change: func(request *authv3.CheckRequest) {
-			request.Attributes.ContextExtensions["resource"] = "telemetry"
-		}, want: "resource and action must both be provided"},
-		{name: "action without resource", change: func(request *authv3.CheckRequest) {
-			request.Attributes.ContextExtensions["action"] = "read"
-		}, want: "resource and action must both be provided"},
-		{name: "unknown resource", change: func(request *authv3.CheckRequest) {
-			request.Attributes.ContextExtensions["resource"] = "missing"
-			request.Attributes.ContextExtensions["action"] = "read"
-		}, want: "unknown resource"},
-		{name: "unknown action", change: func(request *authv3.CheckRequest) {
-			request.Attributes.ContextExtensions["resource"] = "telemetry"
-			request.Attributes.ContextExtensions["action"] = "delete"
-		}, want: "unknown action"},
-		{name: "resource whitespace", change: func(request *authv3.CheckRequest) {
-			request.Attributes.ContextExtensions["resource"] = " telemetry"
-			request.Attributes.ContextExtensions["action"] = "read"
-		}, want: "resource_source.any_of[0]: value must not have surrounding whitespace"},
+		{name: "missing", payload: nil, want: "jwt: no non-empty source"},
+		{name: "malformed JSON", payload: "not-json-secret", want: "jwt: payload must be a JSON object"},
+		{name: "JSON array", payload: `[]`, want: "jwt: payload must be a JSON object"},
+		{name: "empty object", payload: "{}", want: "jwt: payload must be a non-empty object"},
+		{name: "wrong type", payload: true, want: "jwt: payload must be an object or JSON object string"},
+		{name: "missing issuer", payload: map[string]any{"organization_id": "org/acme"}, want: "jwt: iss claim must be a non-empty string"},
+		{name: "unknown issuer", payload: map[string]any{"iss": "https://unknown.example.test/", "organization_id": "org/acme"}, want: "jwt: no role mapping matches iss claim"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			request := newInputRequest()
-			test.change(request)
-			if _, err := ResolveInputs(loadInputsConfig(t), request); err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("ResolveInputs() error = %v, want %q", err, test.want)
+			if test.payload == nil {
+				delete(request.Attributes.MetadataContext.FilterMetadata, "envoy.filters.http.jwt_authn")
+			} else {
+				setInputJWT(t, request, test.payload)
 			}
-		})
-	}
-}
-
-func TestResolveInputsMatchesRoutes(t *testing.T) {
-	tests := []struct {
-		name     string
-		method   string
-		path     string
-		change   func(*api.API)
-		wantRole string
-		wantErr  string
-	}{
-		{name: "read with query", method: "GET", path: "/api/v1/telemetry/42?view=full", wantRole: "telemetry:read"},
-		{name: "head", method: "HEAD", path: "/api/v1/telemetry/42", wantRole: "telemetry:read"},
-		{name: "write", method: "POST", path: "/api/v1/telemetry", wantRole: "telemetry:write"},
-		{name: "literal route", method: "GET", path: "/api/v1/telemetry", wantRole: "telemetry:read"},
-		{name: "encoded slash stays in one segment", method: "GET", path: "/api/v1/telemetry/a%2Fb", wantRole: "telemetry:read"},
-		{
-			name: "duplicate rules with same role", method: "GET", path: "/api/v1/telemetry/42", wantRole: "telemetry:read",
-			change: func(config *api.API) {
-				role := config.Resources[0].Roles["read"]
-				role.Paths = append(role.Paths, api.PathRule{Path: "/api/v1/telemetry/{other}", Methods: []string{"GET"}})
-				config.Resources[0].Roles["read"] = role
-			},
-		},
-		{name: "extra segment", method: "GET", path: "/api/v1/telemetry/42/extra", wantErr: "no role matches"},
-		{name: "empty placeholder", method: "GET", path: "/api/v1/telemetry/", wantErr: "no role matches"},
-		{name: "method case", method: "get", path: "/api/v1/telemetry/42", wantErr: "no role matches"},
-		{name: "unknown path", method: "GET", path: "/api/v1/unknown", wantErr: "no role matches"},
-		{
-			name: "ambiguous literal and placeholder", method: "GET", path: "/api/v1/telemetry/special", wantErr: "multiple roles match",
-			change: func(config *api.API) {
-				config.Resources[0].Roles["special"] = api.Role{
-					Name:  "telemetry:special",
-					Paths: []api.PathRule{{Path: "/api/v1/telemetry/special", Methods: []string{"GET"}}},
-				}
-			},
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			config := loadInputsConfig(t)
-			if test.change != nil {
-				test.change(&config)
-			}
-			request := newInputRequest()
-			request.Attributes.Request.Http.Method = test.method
-			request.Attributes.Request.Http.Path = test.path
-			inputs, err := ResolveInputs(config, request)
-			if test.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), test.wantErr) {
-					t.Fatalf("ResolveInputs() error = %v, want %q", err, test.wantErr)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("ResolveInputs() error = %v", err)
-			}
-			assertInputs(t, inputs, "prod", test.wantRole, []api.SubjectRef{
-				{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
-			})
-		})
-	}
-}
-
-func TestResolveInputsMapsJWTClaims(t *testing.T) {
-	tests := []struct {
-		name     string
-		payload  string
-		change   func(*api.API)
-		subjects []api.SubjectRef
-		wantErr  string
-	}{
-		{
-			name: "email condition true", payload: `{"iss":"https://idp.example.test/","email":"reader@example.test","email_verified":true}`,
-			subjects: []api.SubjectRef{{Kind: api.SubjectKindPrincipal, Namespace: "email", ID: "reader@example.test"}},
-		},
-		{
-			name: "email condition false", payload: `{"iss":"https://idp.example.test/","email":"reader@example.test","email_verified":false}`,
-			change:   func(config *api.API) { config.RoleMappings[0].Subjects[1].When.Equals = false },
-			subjects: []api.SubjectRef{{Kind: api.SubjectKindPrincipal, Namespace: "email", ID: "reader@example.test"}},
-		},
-		{
-			name: "nested condition", payload: `{"iss":"https://idp.example.test/","email":"reader@example.test","flags":{"verified":true}}`,
-			change: func(config *api.API) {
-				config.RoleMappings[0].Subjects[1].When.Claim = &api.ClaimPath{"flags", "verified"}
-			},
-			subjects: []api.SubjectRef{{Kind: api.SubjectKindPrincipal, Namespace: "email", ID: "reader@example.test"}},
-		},
-		{
-			name: "many skips invalid values", payload: `{"iss":"https://idp.example.test/","realm_access":{"roles":["telemetry-reader","other","telemetry-reader",7,"", " other "]}}`,
-			subjects: []api.SubjectRef{
-				{Kind: api.SubjectKindGroup, Namespace: "role", ID: "telemetry-reader"},
-				{Kind: api.SubjectKindGroup, Namespace: "role", ID: "other"},
-			},
-		},
-		{name: "missing issuer", payload: `{"organization_id":"org/acme"}`, wantErr: "iss claim"},
-		{name: "different issuer", payload: `{"iss":"https://other.example.test/","organization_id":"org/acme"}`, wantErr: "no role mapping"},
-		{name: "false condition skips email", payload: `{"iss":"https://idp.example.test/","email":"reader@example.test","email_verified":false}`, wantErr: "no usable subjects"},
-		{name: "condition requires boolean", payload: `{"iss":"https://idp.example.test/","email":"reader@example.test","email_verified":"true"}`, wantErr: "no usable subjects"},
-		{name: "many requires list", payload: `{"iss":"https://idp.example.test/","realm_access":{"roles":"telemetry-reader"}}`, wantErr: "no usable subjects"},
-		{name: "subject ID requires string", payload: `{"iss":"https://idp.example.test/","organization_id":42}`, wantErr: "no usable subjects"},
-		{name: "subject ID rejects whitespace", payload: `{"iss":"https://idp.example.test/","organization_id":" org/acme "}`, wantErr: "no usable subjects"},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			config := loadInputsConfig(t)
-			if test.change != nil {
-				test.change(&config)
-			}
-			request := newInputRequest()
-			request.Attributes.ContextExtensions["jwt_payload"] = test.payload
-			inputs, err := ResolveInputs(config, request)
-			if test.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), test.wantErr) {
-					t.Fatalf("ResolveInputs() error = %v, want %q", err, test.wantErr)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("ResolveInputs() error = %v", err)
-			}
-			assertInputs(t, inputs, "prod", "telemetry:read", test.subjects)
-		})
-	}
-}
-
-func TestResolveInputsRejectsMissingOrMalformedSources(t *testing.T) {
-	tests := []struct {
-		name   string
-		change func(*api.API, *authv3.CheckRequest)
-		want   string
-	}{
-		{name: "missing tenant", change: func(_ *api.API, request *authv3.CheckRequest) {
-			delete(request.Attributes.ContextExtensions, "tenant")
-		}, want: "tenant_source: no non-empty source"},
-		{name: "tenant with whitespace", change: func(_ *api.API, request *authv3.CheckRequest) {
-			request.Attributes.ContextExtensions["tenant"] = " prod"
-		}, want: "tenant_source.any_of[0]: value must not have surrounding whitespace"},
-		{name: "wrong metadata type", change: func(_ *api.API, request *authv3.CheckRequest) {
-			delete(request.Attributes.ContextExtensions, "tenant")
-			request.Attributes.MetadataContext = &corev3.Metadata{FilterMetadata: map[string]*structpb.Struct{
-				"authz.test": mustStruct(t, map[string]any{"tenant": true}),
-			}}
-		}, want: "tenant_source.any_of[1]: value must be a string"},
-		{name: "missing method", change: func(_ *api.API, request *authv3.CheckRequest) {
-			request.Attributes.Request.Http.Method = ""
-		}, want: "request.http.method: must not be empty"},
-		{name: "missing HTTP request", change: func(_ *api.API, request *authv3.CheckRequest) {
-			request.Attributes.Request = nil
-		}, want: "request.http.method: must not be empty"},
-		{name: "missing path", change: func(_ *api.API, request *authv3.CheckRequest) {
-			request.Attributes.Request.Http.Path = ""
-		}, want: "request.http.path: must not be empty"},
-		{name: "relative path", change: func(_ *api.API, request *authv3.CheckRequest) {
-			request.Attributes.Request.Http.Path = "api/v1/telemetry/42"
-		}, want: "request.http.path: path must start with /"},
-		{name: "unsupported attribute", change: func(config *api.API, _ *authv3.CheckRequest) {
-			config.DataSources.TenantSource.AnyOf[0] = api.RequestAttributeSource{Attribute: "request.http.host"}
-		}, want: "unsupported request attribute"},
-		{name: "missing payload", change: func(_ *api.API, request *authv3.CheckRequest) {
-			delete(request.Attributes.ContextExtensions, "jwt_payload")
-		}, want: "jwt_payload_source: no non-empty source"},
-		{name: "malformed JSON", change: func(_ *api.API, request *authv3.CheckRequest) {
-			request.Attributes.ContextExtensions["jwt_payload"] = "not-json"
-			request.Attributes.MetadataContext = &corev3.Metadata{FilterMetadata: map[string]*structpb.Struct{
-				"envoy.filters.http.jwt_authn": mustStruct(t, map[string]any{
-					"authz_test": map[string]any{"iss": "https://idp.example.test/", "organization_id": "org/acme"},
-				}),
-			}}
-		}, want: "jwt_payload_source.any_of[0]: payload must be a JSON object"},
-		{name: "JSON array", change: func(_ *api.API, request *authv3.CheckRequest) {
-			request.Attributes.ContextExtensions["jwt_payload"] = `[]`
-		}, want: "payload must be a JSON object"},
-		{name: "empty JSON object", change: func(_ *api.API, request *authv3.CheckRequest) {
-			request.Attributes.ContextExtensions["jwt_payload"] = `{}`
-		}, want: "payload must be a non-empty object"},
-		{name: "wrong metadata payload type", change: func(_ *api.API, request *authv3.CheckRequest) {
-			delete(request.Attributes.ContextExtensions, "jwt_payload")
-			request.Attributes.MetadataContext = &corev3.Metadata{FilterMetadata: map[string]*structpb.Struct{
-				"envoy.filters.http.jwt_authn": mustStruct(t, map[string]any{"authz_test": true}),
-			}}
-		}, want: "payload must be an object or JSON object string"},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			config := loadInputsConfig(t)
-			request := newInputRequest()
-			test.change(&config, request)
-			_, err := ResolveInputs(config, request)
+			_, err := ResolveInputs(loadInputsConfig(t), request)
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("ResolveInputs() error = %v, want %q", err, test.want)
 			}
-			if strings.Contains(err.Error(), "not-json") {
+			if strings.Contains(err.Error(), "not-json-secret") {
 				t.Errorf("error includes JWT payload: %v", err)
 			}
 		})
 	}
-
 	if _, err := ResolveInputs(loadInputsConfig(t), nil); err == nil || !strings.Contains(err.Error(), "check request is nil") {
 		t.Errorf("ResolveInputs(nil) error = %v, want nil request error", err)
 	}
@@ -504,12 +169,32 @@ func TestResolveInputsRejectsMissingOrMalformedSources(t *testing.T) {
 
 func newInputRequest() *authv3.CheckRequest {
 	return &authv3.CheckRequest{Attributes: &authv3.AttributeContext{
-		ContextExtensions: map[string]string{"tenant": "prod", "jwt_payload": baseJWTPayload},
+		MetadataContext: &corev3.Metadata{FilterMetadata: map[string]*structpb.Struct{
+			"authz.test": newTestStruct(map[string]any{
+				"attributes": map[string]any{"tenant_id": "prod", "role": "telemetry:read"},
+			}),
+			"envoy.filters.http.jwt_authn": newTestStruct(map[string]any{
+				"authz_test": map[string]any{"iss": "https://idp.example.test/", "organization_id": "org/acme"},
+			}),
+		}},
 		Request: &authv3.AttributeContext_Request{Http: &authv3.AttributeContext_HttpRequest{
-			Method: "GET",
-			Path:   "/api/v1/telemetry/42?view=full",
+			Method: "GET", Path: "/api/v1/telemetry/42?view=full",
 		}},
 	}}
+}
+
+func setInputJWT(t *testing.T, request *authv3.CheckRequest, payload any) {
+	t.Helper()
+	request.Attributes.MetadataContext.FilterMetadata["envoy.filters.http.jwt_authn"] = mustStruct(t, map[string]any{
+		"authz_test": payload,
+	})
+}
+
+func setInputAttributes(t *testing.T, request *authv3.CheckRequest, attributes map[string]any) {
+	t.Helper()
+	request.Attributes.MetadataContext.FilterMetadata["authz.test"] = mustStruct(t, map[string]any{
+		"attributes": attributes,
+	})
 }
 
 func loadInputsConfig(t *testing.T) api.API {
@@ -533,6 +218,14 @@ func mustStruct(t *testing.T, values map[string]any) *structpb.Struct {
 	object, err := structpb.NewStruct(values)
 	if err != nil {
 		t.Fatalf("create dynamic metadata: %v", err)
+	}
+	return object
+}
+
+func newTestStruct(values map[string]any) *structpb.Struct {
+	object, err := structpb.NewStruct(values)
+	if err != nil {
+		panic(err)
 	}
 	return object
 }
