@@ -56,8 +56,7 @@ Envoy to send HTTP 403 with `Access denied` in the body.
 Missing or invalid inputs also cause an HTTP 403 response. The body says
 `Invalid authorization context`. If the policy engine cannot evaluate
 a check, Envoy sends HTTP 403 with `Access denied`. The trace
-records the specific error. Denied responses include an
-`x-rhobs-authz-trace-id` header when a trace ID is available.
+records the specific error.
 
 ## Run
 

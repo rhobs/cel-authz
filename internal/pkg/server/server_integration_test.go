@@ -98,7 +98,7 @@ func TestIntegrationChecksMetricsProbesAndOTLP(t *testing.T) {
 				scenario.change(t, request)
 			}
 			response := server.check(t, request, traceID)
-			assertCheckResponse(t, response, scenario, traceID)
+			assertCheckResponse(t, response, scenario)
 		})
 		if scenario.allowed {
 			allowed++
@@ -522,7 +522,7 @@ func newMetadataStruct(t *testing.T, values map[string]any) *structpb.Struct {
 	return object
 }
 
-func assertCheckResponse(t *testing.T, response *authv3.CheckResponse, scenario checkScenario, traceID string) {
+func assertCheckResponse(t *testing.T, response *authv3.CheckResponse, scenario checkScenario) {
 	t.Helper()
 	if scenario.allowed {
 		if response.GetStatus().GetCode() != int32(codes.OK) ||
@@ -543,14 +543,10 @@ func assertCheckResponse(t *testing.T, response *authv3.CheckResponse, scenario 
 		denied.GetBody() != body {
 		t.Errorf("Check() response = %v, want HTTP 403 with %q", response, body)
 	}
-	var traceHeader string
 	for _, header := range denied.GetHeaders() {
 		if header.GetHeader().GetKey() == "x-rhobs-authz-trace-id" {
-			traceHeader = header.GetHeader().GetValue()
+			t.Error("denied response includes a custom trace ID header")
 		}
-	}
-	if traceHeader != traceID {
-		t.Errorf("denied trace ID = %q, want %q", traceHeader, traceID)
 	}
 }
 

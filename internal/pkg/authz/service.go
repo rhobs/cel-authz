@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"time"
 
-	corev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	authv3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
 	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
 	"go.opentelemetry.io/otel/attribute"
@@ -19,8 +18,6 @@ import (
 	"rhobs-authz-new/internal/pkg/observability"
 	"rhobs-authz-new/pkg/api"
 )
-
-const traceIDHeader = "x-rhobs-authz-trace-id"
 
 type policyEnforcer interface {
 	Enforce(...any) (bool, error)
@@ -68,7 +65,7 @@ func (s *Service) Check(ctx context.Context, request *authv3.CheckRequest) (*aut
 	if err != nil {
 		logError = err
 		recordCheckError(span, err, "input resolution failed")
-		return deniedResponse(span, "Invalid authorization context"), nil
+		return deniedResponse("Invalid authorization context"), nil
 	}
 	for _, subject := range inputs.SubjectKeys {
 		allowed, enforceErr := s.enforcer.Enforce(subject, inputs.Tenant, inputs.RoleKey)
@@ -78,7 +75,7 @@ func (s *Service) Check(ctx context.Context, request *authv3.CheckRequest) (*aut
 			logError = errors.New("policy evaluation failed")
 			span.SetAttributes(attribute.String("ext_authz.error_subject", subject))
 			recordCheckError(span, enforceErr, "policy evaluation failed")
-			return deniedResponse(span, "Access denied"), nil
+			return deniedResponse("Access denied"), nil
 		}
 		if allowed {
 			decision, reason = "allow", "matched_grant"
@@ -88,7 +85,7 @@ func (s *Service) Check(ctx context.Context, request *authv3.CheckRequest) (*aut
 	}
 
 	reason = "no_grant"
-	return deniedResponse(span, "Access denied"), nil
+	return deniedResponse("Access denied"), nil
 }
 
 func recordCheckError(span trace.Span, err error, description string) {
@@ -105,15 +102,10 @@ func allowedResponse() *authv3.CheckResponse {
 	}
 }
 
-func deniedResponse(span trace.Span, message string) *authv3.CheckResponse {
+func deniedResponse(message string) *authv3.CheckResponse {
 	denied := &authv3.DeniedHttpResponse{
 		Status: &typev3.HttpStatus{Code: typev3.StatusCode_Forbidden},
 		Body:   message,
-	}
-	if span.SpanContext().IsValid() {
-		denied.Headers = []*corev3.HeaderValueOption{{
-			Header: &corev3.HeaderValue{Key: traceIDHeader, Value: span.SpanContext().TraceID().String()},
-		}}
 	}
 	return &authv3.CheckResponse{
 		Status: status.New(codes.PermissionDenied, message).Proto(),

@@ -114,8 +114,8 @@ func TestEnvoyAuthorizationAndTracing(t *testing.T) {
 			if scenario.body != "" && string(body) != scenario.body {
 				t.Errorf("body = %q, want %q", body, scenario.body)
 			}
-			if scenario.status == http.StatusForbidden && response.Header.Get("x-rhobs-authz-trace-id") != scenario.traceID {
-				t.Error("denial trace ID does not match the request trace")
+			if response.Header.Get("x-rhobs-authz-trace-id") != "" {
+				t.Error("response includes a custom trace ID header")
 			}
 		})
 	}
