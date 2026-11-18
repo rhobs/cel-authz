@@ -294,7 +294,7 @@ func integrationCheckScenarios() []checkScenario {
 		},
 		{
 			name: "malformed JWT",
-			change: func(_ *testing.T, request *authv3.CheckRequest) {
+			change: func(t *testing.T, request *authv3.CheckRequest) {
 				setIntegrationJWT(t, request, "not-json-secret")
 			},
 			reason: "invalid_context", role: metricsReadRole,
