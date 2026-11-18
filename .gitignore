@@ -4,3 +4,4 @@
 *.prof
 *.test
 .DS_Store
+/tmp/
