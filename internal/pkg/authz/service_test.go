@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	casbinv2 "github.com/casbin/casbin/v2"
@@ -17,6 +18,7 @@ import (
 	otelcodes "go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 
@@ -340,6 +342,57 @@ func TestCheckEnforcerErrorHardStops(t *testing.T) {
 
 }
 
+func TestCheckConcurrent(t *testing.T) {
+	config := loadInputsConfig(t)
+	metrics := observability.NewMetrics()
+	service := NewService(config, compiledEnforcer(t, config), noop.NewTracerProvider().Tracer("test"), metrics)
+	groupRequest := newInputRequest()
+	setInputJWT(t, groupRequest, map[string]any{
+		"iss": "https://idp.example.test/", "realm_access": map[string]any{"roles": []any{"telemetry-reader"}},
+	})
+	deniedRequest := newInputRequest()
+	setInputJWT(t, deniedRequest, map[string]any{
+		"iss": "https://idp.example.test/", "organization_id": "org/ungranted",
+	})
+	invalidRequest := newInputRequest()
+	setInputAttributes(t, invalidRequest, map[string]any{"role": "telemetry:read"})
+	cases := []struct {
+		request *authv3.CheckRequest
+		code    codes.Code
+	}{
+		{newInputRequest(), codes.OK},
+		{groupRequest, codes.OK},
+		{deniedRequest, codes.PermissionDenied},
+		{invalidRequest, codes.PermissionDenied},
+	}
+	var checks sync.WaitGroup
+	for range 8 {
+		checks.Go(func() {
+			for range 10 {
+				for _, test := range cases {
+					response, err := service.Check(context.Background(), test.request)
+					if err != nil || response.GetStatus().GetCode() != int32(test.code) {
+						t.Errorf("concurrent Check() = %v, %v; want %s", response, err, test.code)
+						return
+					}
+				}
+			}
+		})
+	}
+	checks.Wait()
+	metricText := scrapeMetrics(t, metrics)
+	for _, line := range []string{
+		`jwt_ext_authz_total{decision="allow",tenant="prod"} 160`,
+		`jwt_ext_authz_total{decision="deny",tenant="prod"} 80`,
+		`jwt_ext_authz_total{decision="deny",tenant=""} 80`,
+		`jwt_ext_authz_errors_total{reason="invalid_tenant",tenant=""} 80`,
+	} {
+		if !slices.Contains(strings.Split(metricText, "\n"), line) {
+			t.Errorf("concurrent check metrics missing %q", line)
+		}
+	}
+}
+
 func TestNewServicePanicsWithoutEnforcer(t *testing.T) {
 	for _, test := range []struct {
 		name     string
@@ -404,7 +457,7 @@ func newTracedService(t *testing.T, config api.API, enforcer policyEnforcer) (*S
 	return NewService(config, enforcer, provider.Tracer("test"), metrics), exporter, metrics
 }
 
-func compiledEnforcer(t *testing.T, config api.API) *casbinv2.Enforcer {
+func compiledEnforcer(t testing.TB, config api.API) *casbinv2.Enforcer {
 	t.Helper()
 	model, policy, err := casbin.Compile(config)
 	if err != nil {

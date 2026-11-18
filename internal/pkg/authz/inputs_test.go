@@ -187,7 +187,7 @@ func newInputRequest() *authv3.CheckRequest {
 	}}
 }
 
-func setInputJWT(t *testing.T, request *authv3.CheckRequest, payload any) {
+func setInputJWT(t testing.TB, request *authv3.CheckRequest, payload any) {
 	t.Helper()
 	request.Attributes.MetadataContext.FilterMetadata["envoy.filters.http.jwt_authn"] = mustStruct(t, map[string]any{
 		"authz_test": payload,
@@ -201,7 +201,7 @@ func setInputAttributes(t *testing.T, request *authv3.CheckRequest, attributes m
 	})
 }
 
-func loadInputsConfig(t *testing.T) api.API {
+func loadInputsConfig(t testing.TB) api.API {
 	t.Helper()
 	contents, err := os.ReadFile("testdata/inputs.api.yaml")
 	if err != nil {
@@ -217,7 +217,7 @@ func loadInputsConfig(t *testing.T) api.API {
 	return config
 }
 
-func mustStruct(t *testing.T, values map[string]any) *structpb.Struct {
+func mustStruct(t testing.TB, values map[string]any) *structpb.Struct {
 	t.Helper()
 	object, err := structpb.NewStruct(values)
 	if err != nil {

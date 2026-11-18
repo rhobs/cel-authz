@@ -1,6 +1,6 @@
 GO ?= go
 
-.PHONY: tools fmt lint build test test-integration update-golden
+.PHONY: tools fmt lint build test test-race test-integration bench update-golden
 
 tools:
 	$(GO) tool golangci-lint version
@@ -19,8 +19,14 @@ build:
 test:
 	$(GO) test ./...
 
+test-race:
+	$(GO) test -race ./...
+
 test-integration:
 	$(GO) test -tags=integration -count=1 ./...
+
+bench:
+	$(GO) test -run='^$$' -bench=BenchmarkCheck -benchmem -benchtime=100ms ./internal/pkg/authz
 
 update-golden:
 	$(GO) test -count=1 ./internal/pkg/casbin -args -update

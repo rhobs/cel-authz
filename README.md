@@ -188,6 +188,17 @@ checks formatting and runs the linter. `make test` runs the Go tests,
 including the server integration test. `make update-golden` updates
 the Casbin golden files in `internal/pkg/casbin/testdata`.
 
+Run `make test-race` to check for data races. The tests include concurrent
+authorization checks with a shared policy enforcer and metrics registry.
+
+Run `make bench` to measure check time and memory allocations. The
+benchmarks use 10 or 1,000 grants and one or ten subjects. They check
+both a grant on the last subject and a denial. Setup time is excluded.
+The measurements include input resolution, policy evaluation, and
+metrics. Tracing is disabled. The measurements exclude gRPC transport
+and JWT verification.
+Benchmarks run only when requested and do not set CI performance limits.
+
 Install `envoy` on `PATH` and run `make test-integration` to include
 the tests with a real Envoy process. These tests use the `integration`
 build tag and the config in `internal/pkg/server/testdata/envoy.yaml.tmpl`.
