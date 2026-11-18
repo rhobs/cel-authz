@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"reflect"
-	"time"
 
 	authv3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
 	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
@@ -74,7 +73,6 @@ const (
 )
 
 func (s *Service) Check(ctx context.Context, request *authv3.CheckRequest) (*authv3.CheckResponse, error) {
-	started := time.Now()
 	ctx = extractEnvoyTraceContext(ctx)
 	ctx, span := s.tracer.Start(ctx, "ext_authz.Check", trace.WithSpanKind(trace.SpanKindServer))
 	checkDecision, checkReason := defaultDecision, reasonEvaluationError
@@ -85,7 +83,10 @@ func (s *Service) Check(ctx context.Context, request *authv3.CheckRequest) (*aut
 			attribute.String("ext_authz.decision", checkDecision.String()),
 			attribute.String("ext_authz.reason", checkReason.String()),
 		)
-		s.metrics.ObserveCheck(checkDecision.String(), time.Since(started))
+		s.metrics.ObserveCheck(checkDecision.String(), inputs.Tenant)
+		if logError != nil {
+			s.metrics.ObserveError(checkReason.String(), inputs.Tenant)
+		}
 		s.logCheck(ctx, span.SpanContext(), inputs, checkDecision, checkReason, logError)
 		span.End()
 	}()

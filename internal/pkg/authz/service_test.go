@@ -97,11 +97,16 @@ func TestCheckAllowsAndRecordsTelemetry(t *testing.T) {
 	}
 
 	metricText := scrapeMetrics(t, metrics)
-	if !strings.Contains(metricText, `ext_authz_checks_total{decision="allow"} 1`) {
-		t.Errorf("metrics are missing the allow counter: %s", metricText)
+	if !strings.Contains(metricText, `jwt_ext_authz_total{decision="allow",tenant="prod"} 1`) {
+		t.Errorf("metrics are missing the allowed check counter: %s", metricText)
 	}
-	if !strings.Contains(metricText, "ext_authz_check_duration_seconds_count 1") {
-		t.Errorf("metrics are missing the check duration: %s", metricText)
+	if strings.Contains(metricText, "jwt_ext_authz_errors_total{") {
+		t.Error("an allowed check must not increment the error counter")
+	}
+	for _, private := range []string{"header-secret", "jwt-secret", "query-secret", "org/acme", "telemetry:read"} {
+		if strings.Contains(metricText, private) {
+			t.Errorf("metrics contain private input %q", private)
+		}
 	}
 }
 
@@ -121,7 +126,7 @@ func TestCheckUsesRoleAttribute(t *testing.T) {
 
 func TestCheckAllowsLaterSubject(t *testing.T) {
 	config := loadInputsConfig(t)
-	service, exporter, _ := newTracedService(t, config, compiledEnforcer(t, config))
+	service, exporter, metrics := newTracedService(t, config, compiledEnforcer(t, config))
 	request := newInputRequest()
 	setInputJWT(t, request, map[string]any{
 		"iss": "https://idp.example.test/", "email": "ungranted@example.test", "email_verified": true,
@@ -148,6 +153,9 @@ func TestCheckAllowsLaterSubject(t *testing.T) {
 	if strings.Contains(fmt.Sprint(check), "jwt-secret") {
 		t.Error("trace contains raw JWT claim")
 	}
+	if metricText := scrapeMetrics(t, metrics); !strings.Contains(metricText, `jwt_ext_authz_total{decision="allow",tenant="prod"} 1`) {
+		t.Error("a check matching a later subject must increment the total counter once")
+	}
 }
 
 func TestCheckDeniesInvalidInputsAndMissingGrants(t *testing.T) {
@@ -171,6 +179,7 @@ func TestCheckDeniesInvalidInputsAndMissingGrants(t *testing.T) {
 			name: "missing tenant",
 			request: func() *authv3.CheckRequest {
 				request := newInputRequest()
+				setInputJWT(t, request, "not-json-secret")
 				setInputAttributes(t, request, map[string]any{"role": "telemetry:read"})
 				return request
 			},
@@ -273,8 +282,23 @@ func TestCheckDeniesInvalidInputsAndMissingGrants(t *testing.T) {
 					t.Error("trace has subject keys when none were resolved")
 				}
 			}
-			if metricText := scrapeMetrics(t, metrics); !strings.Contains(metricText, `ext_authz_checks_total{decision="deny"} 1`) {
-				t.Errorf("metrics are missing the deny counter: %s", metricText)
+			tenant := "prod"
+			switch test.reason {
+			case "no_grant":
+				tenant = "other"
+			case "invalid_tenant", "invalid_attributes", "invalid_request":
+				tenant = ""
+			}
+			metricText := scrapeMetrics(t, metrics)
+			if !strings.Contains(metricText, fmt.Sprintf("jwt_ext_authz_total{decision=\"deny\",tenant=%q} 1", tenant)) {
+				t.Errorf("metrics are missing the denied check counter: %s", metricText)
+			}
+			if test.wantError != "" {
+				if !strings.Contains(metricText, fmt.Sprintf("jwt_ext_authz_errors_total{reason=%q,tenant=%q} 1", test.reason, tenant)) {
+					t.Errorf("metrics are missing the %s error counter: %s", test.reason, metricText)
+				}
+			} else if strings.Contains(metricText, "jwt_ext_authz_errors_total{") {
+				t.Error("a normal denial must not increment the error counter")
 			}
 		})
 	}
@@ -283,7 +307,7 @@ func TestCheckDeniesInvalidInputsAndMissingGrants(t *testing.T) {
 func TestCheckEnforcerErrorHardStops(t *testing.T) {
 	config := loadInputsConfig(t)
 	enforcer := &failingEnforcer{}
-	service, exporter, _ := newTracedService(t, config, enforcer)
+	service, exporter, metrics := newTracedService(t, config, enforcer)
 	request := newInputRequest()
 	setInputJWT(t, request, map[string]any{
 		"iss": "https://idp.example.test/", "organization_id": "org/acme",
@@ -299,6 +323,15 @@ func TestCheckEnforcerErrorHardStops(t *testing.T) {
 		t.Errorf("enforcer calls = %d, want 1", enforcer.calls)
 	}
 	expectTraceError(t, check, "policy matcher failed")
+	metricText := scrapeMetrics(t, metrics)
+	for _, line := range []string{
+		`jwt_ext_authz_total{decision="deny",tenant="prod"} 1`,
+		`jwt_ext_authz_errors_total{reason="evaluation_error",tenant="prod"} 1`,
+	} {
+		if !strings.Contains(metricText, line) {
+			t.Errorf("policy evaluation failure metrics missing %q", line)
+		}
+	}
 	if got := attributesByKey(check.Attributes)["ext_authz.error_subject"].AsString(); got != casbin.SubjectKey(api.SubjectRef{
 		Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme",
 	}) {

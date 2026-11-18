@@ -74,6 +74,7 @@ type checkScenario struct {
 	path           string
 	noHTTP         bool
 	invalidInputs  bool
+	noTenant       bool
 }
 
 func TestIntegrationChecksMetricsProbesAndOTLP(t *testing.T) {
@@ -89,7 +90,8 @@ func TestIntegrationChecksMetricsProbesAndOTLP(t *testing.T) {
 
 	scenarios := integrationCheckScenarios()
 	expectedSpans := make(map[string]checkScenario, len(scenarios))
-	var allowed, denied int
+	expectedChecks := make(map[[2]string]int)
+	expectedErrors := make(map[[2]string]int)
 	for index, scenario := range scenarios {
 		traceID := fmt.Sprintf("%032x", index+1)
 		expectedSpans[traceID] = scenario
@@ -101,10 +103,20 @@ func TestIntegrationChecksMetricsProbesAndOTLP(t *testing.T) {
 			response := server.check(t, request, traceID)
 			assertCheckResponse(t, response, scenario)
 		})
+		tenant := scenario.tenant
+		if tenant == "" {
+			tenant = "prod-west"
+		}
+		if scenario.noTenant {
+			tenant = ""
+		}
+		decision := "deny"
 		if scenario.allowed {
-			allowed++
-		} else {
-			denied++
+			decision = "allow"
+		}
+		expectedChecks[[2]string{decision, tenant}]++
+		if scenario.invalidInputs {
+			expectedErrors[[2]string{scenario.reason, tenant}]++
 		}
 	}
 
@@ -112,13 +124,29 @@ func TestIntegrationChecksMetricsProbesAndOTLP(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("metrics status = %d, want 200", status)
 	}
-	for _, line := range []string{
-		fmt.Sprintf("ext_authz_checks_total{decision=\"allow\"} %d", allowed),
-		fmt.Sprintf("ext_authz_checks_total{decision=\"deny\"} %d", denied),
-		fmt.Sprintf("ext_authz_check_duration_seconds_count %d", len(scenarios)),
-	} {
+	for result, count := range expectedChecks {
+		line := fmt.Sprintf("jwt_ext_authz_total{decision=%q,tenant=%q} %d", result[0], result[1], count)
 		if !slices.Contains(strings.Split(metrics, "\n"), line) {
 			t.Errorf("metrics missing %q:\n%s", line, metrics)
+		}
+	}
+	for result, count := range expectedErrors {
+		line := fmt.Sprintf("jwt_ext_authz_errors_total{reason=%q,tenant=%q} %d", result[0], result[1], count)
+		if !slices.Contains(strings.Split(metrics, "\n"), line) {
+			t.Errorf("metrics missing %q:\n%s", line, metrics)
+		}
+	}
+	if got := strings.Count(metrics, "\njwt_ext_authz_errors_total{"); got != len(expectedErrors) {
+		t.Errorf("metrics have %d error series, want %d", got, len(expectedErrors))
+	}
+	for _, removed := range []string{"ext_authz_checks_total", "ext_authz_check_duration_seconds"} {
+		if strings.Contains(metrics, removed) {
+			t.Errorf("metrics still expose %s", removed)
+		}
+	}
+	for _, retained := range []string{"go_goroutines ", "process_start_time_seconds "} {
+		if !strings.Contains(metrics, retained) {
+			t.Errorf("metrics are missing %s", retained)
 		}
 	}
 
@@ -284,7 +312,7 @@ func integrationCheckScenarios() []checkScenario {
 			change: func(_ *testing.T, request *authv3.CheckRequest) {
 				setIntegrationAttribute(request, "tenant_id", nil)
 			},
-			reason: "invalid_tenant", invalidInputs: true,
+			reason: "invalid_tenant", invalidInputs: true, noTenant: true,
 		},
 		{
 			name: "missing JWT",

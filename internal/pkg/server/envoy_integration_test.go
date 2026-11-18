@@ -67,7 +67,7 @@ func TestEnvoyAuthorizationAndTracing(t *testing.T) {
 	allowedToken := signEnvoyJWT(t, key, "org/acme")
 	invalidToken := allowedToken[:strings.LastIndex(allowedToken, ".")+1] +
 		base64.RawURLEncoding.EncodeToString(make([]byte, key.Size()))
-	proxyURL := startEnvoy(t, envoyTestConfig{
+	proxyURL, envoyAdminURL := startEnvoy(t, envoyTestConfig{
 		AuthzPort:     envoyTestPort(t, server.grpcListener.Addr().String()),
 		UpstreamPort:  envoyTestPort(t, upstream.Listener.Addr().String()),
 		CollectorPort: envoyTestPort(t, traceConfig.Endpoint),
@@ -122,6 +122,25 @@ func TestEnvoyAuthorizationAndTracing(t *testing.T) {
 	if got := upstreamRequests.Load(); got != 2 {
 		t.Errorf("upstream received %d requests, want only the two allowed requests", got)
 	}
+	assertEnvoyAuthorizationMetrics(t, client, envoyAdminURL)
+	status, metrics := getHTTP(t, server.httpClient, server.adminURL+"/metrics")
+	if status != http.StatusOK {
+		t.Fatalf("metrics status = %d", status)
+	}
+	for _, line := range []string{
+		`jwt_ext_authz_total{decision="allow",tenant="prod-west"} 2`,
+		`jwt_ext_authz_total{decision="deny",tenant="prod-west"} 1`,
+	} {
+		if !strings.Contains(metrics, line) {
+			t.Errorf("service metrics missing %q", line)
+		}
+	}
+	if got := strings.Count(metrics, "\njwt_ext_authz_total{"); got != 2 {
+		t.Errorf("service exposes %d decision series, want two; JWT rejections must stop at Envoy", got)
+	}
+	if strings.Contains(metrics, "jwt_ext_authz_errors_total{") {
+		t.Error("normal denials must not count as errors; JWT rejections must stop at Envoy")
+	}
 	if err := server.stop(t); err != nil {
 		t.Fatalf("stop authorization server: %v", err)
 	}
@@ -130,6 +149,37 @@ func TestEnvoyAuthorizationAndTracing(t *testing.T) {
 		t.Run(scenario.name+" trace", func(t *testing.T) {
 			assertEnvoyTrace(t, traces[scenario.traceID], scenario)
 		})
+	}
+}
+
+func assertEnvoyAuthorizationMetrics(t *testing.T, client *http.Client, adminURL string) {
+	t.Helper()
+	status, body := getHTTP(t, client, adminURL+"/stats?format=json&filter=ext_authz")
+	if status != http.StatusOK {
+		t.Fatalf("Envoy stats status = %d", status)
+	}
+	var stats struct {
+		Stats []struct {
+			Name  string `json:"name"`
+			Value uint64 `json:"value"`
+		} `json:"stats"`
+	}
+	if err := json.Unmarshal([]byte(body), &stats); err != nil {
+		t.Fatalf("decode Envoy stats: %v", err)
+	}
+	for name, want := range map[string]uint64{"ok": 2, "denied": 1, "error": 0} {
+		found := false
+		for _, stat := range stats.Stats {
+			if strings.HasSuffix(stat.Name, ".ext_authz."+name) {
+				found = true
+				if stat.Value != want {
+					t.Errorf("Envoy %s = %d, want %d", stat.Name, stat.Value, want)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("Envoy did not expose ext_authz.%s", name)
+		}
 	}
 }
 
@@ -169,7 +219,7 @@ func signEnvoyJWT(t *testing.T, key *rsa.PrivateKey, organization string) string
 	return unsigned + "." + base64.RawURLEncoding.EncodeToString(signature)
 }
 
-func startEnvoy(t *testing.T, config envoyTestConfig) string {
+func startEnvoy(t *testing.T, config envoyTestConfig) (string, string) {
 	t.Helper()
 	binary, err := exec.LookPath("envoy")
 	if err != nil {
@@ -266,11 +316,11 @@ func startEnvoy(t *testing.T, config envoyTestConfig) string {
 	for _, listener := range listeners.Statuses {
 		if listener.Name == "ingress" && listener.Address.Socket.Port != 0 {
 			address := listener.Address.Socket
-			return "http://" + net.JoinHostPort(address.Address, strconv.Itoa(address.Port))
+			return "http://" + net.JoinHostPort(address.Address, strconv.Itoa(address.Port)), adminURL
 		}
 	}
 	t.Fatal("Envoy ingress listener is missing")
-	return ""
+	return "", ""
 }
 
 func envoyTestPort(t *testing.T, address string) string {

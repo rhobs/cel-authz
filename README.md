@@ -73,10 +73,18 @@ The gRPC service listens on `:9000`. The HTTP server listens on
 - `/livez`: Returns HTTP 200 while the HTTP server runs.
 - `/readyz`: Returns HTTP 200 while the gRPC server runs. Otherwise,
   it returns HTTP 503.
-- `/metrics`: Exposes Prometheus metrics, including
-  `ext_authz_checks_total{decision="allow"}`,
-  `ext_authz_checks_total{decision="deny"}`, and
-  `ext_authz_check_duration_seconds`.
+- `/metrics`: Exposes Go and process metrics and these counters:
+  - `jwt_ext_authz_total{decision="...",tenant="..."}`
+  - `jwt_ext_authz_errors_total{reason="...",tenant="..."}`
+
+Use Envoy's filter and upstream cluster metrics for traffic and RPC
+latency. The total counter includes all checks, including errors. The
+`decision` label is `allow` or `deny`. The errors counter includes input
+and policy evaluation failures, such as `invalid_tenant` and
+`evaluation_error`. A normal denial due to a missing grant is not an error.
+The `reason` label uses the fixed failure names. The `tenant` label uses
+the resolved tenant value. It is empty when no tenant was resolved.
+There are no subject, role, or error message labels.
 
 Set the `-api-config` flag. The server reads the file once at startup.
 Startup fails before either listener opens if the file cannot be read.
@@ -107,7 +115,7 @@ Shutdown logs include warnings if a graceful stop fails.
 Each authorization check has one debug log with its decision, reason,
 tenant, role, and trace and span IDs. Policy evaluation failures use the
 error level. Normal denials and invalid requests stay at debug.
-Use `ext_authz_check_duration_seconds` for check durations.
+Use Envoy's authorization cluster metrics for request durations.
 Input failures use specific reasons: `invalid_request`, `invalid_attributes`,
 `invalid_tenant`, `invalid_role`, `invalid_jwt`, `unknown_issuer`, or
 `no_subjects`. The HTTP 403 response keeps the generic error message.

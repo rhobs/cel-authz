@@ -2,7 +2,6 @@ package observability
 
 import (
 	"net/http"
-	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
@@ -11,37 +10,40 @@ import (
 
 // Metrics owns the registry used by the authz server and its HTTP handler.
 type Metrics struct {
-	registry      *prometheus.Registry
-	checks        *prometheus.CounterVec
-	checkDuration prometheus.Histogram
+	registry *prometheus.Registry
+	checks   *prometheus.CounterVec
+	errors   *prometheus.CounterVec
 }
 
 func NewMetrics() *Metrics {
 	registry := prometheus.NewRegistry()
 	checks := prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "ext_authz_checks_total",
-		Help: "Total number of Envoy authorization checks by decision.",
-	}, []string{"decision"})
-	checkDuration := prometheus.NewHistogram(prometheus.HistogramOpts{
-		Name: "ext_authz_check_duration_seconds",
-		Help: "Time spent processing an Envoy authorization check.",
-	})
+		Name: "jwt_ext_authz_total",
+		Help: "Authorization checks by tenant and decision, including errors.",
+	}, []string{"decision", "tenant"})
+	errors := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "jwt_ext_authz_errors_total",
+		Help: "Authorization input and policy evaluation errors by tenant and reason.",
+	}, []string{"reason", "tenant"})
 	registry.MustRegister(
 		checks,
-		checkDuration,
+		errors,
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 	)
 	return &Metrics{
-		registry:      registry,
-		checks:        checks,
-		checkDuration: checkDuration,
+		registry: registry,
+		checks:   checks,
+		errors:   errors,
 	}
 }
 
-func (m *Metrics) ObserveCheck(decision string, duration time.Duration) {
-	m.checks.WithLabelValues(decision).Inc()
-	m.checkDuration.Observe(duration.Seconds())
+func (m *Metrics) ObserveCheck(decision, tenant string) {
+	m.checks.WithLabelValues(decision, tenant).Inc()
+}
+
+func (m *Metrics) ObserveError(reason, tenant string) {
+	m.errors.WithLabelValues(reason, tenant).Inc()
 }
 
 func (m *Metrics) Handler() http.Handler {
