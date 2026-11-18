@@ -22,13 +22,14 @@ groups:
         namespace: email
         id: "operator@example.test"
 
-grants:
-  - tenant: test
-    subject:
-      kind: group
-      namespace: local
-      id: operators
-    role: "telemetry:read"
+tenants:
+  - name: test
+    grants:
+      - subject:
+          kind: group
+          namespace: local
+          id: operators
+        role: "telemetry:read"
 
 data_sources:
   jwt:

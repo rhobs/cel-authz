@@ -10,6 +10,11 @@ whether to allow access.
 assigns roles to subjects or groups for each tenant. A role is supplied
 in the authorization attributes sent to the service.
 
+Declare each tenant once in the `tenants` list. Each entry has a unique
+`name` and a `grants` list. Each grant assigns one `role` to one `subject`
+in that tenant. For an existing API file, move each top-level grant into
+its tenant's `grants` list and remove the grant's `tenant` field.
+
 The `pkg/api` package defines the YAML API types. At startup, the server
 validates the API file. It uses `internal/pkg/casbin.Compile` to build
 a Casbin model and CSV policy from groups and grants. Grant role names

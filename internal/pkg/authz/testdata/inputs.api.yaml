@@ -32,19 +32,20 @@ groups:
         namespace: role
         id: telemetry-reader
 
-grants:
-  - tenant: prod
-    subject:
-      kind: principal
-      namespace: organization
-      id: org/acme
-    role: "telemetry:read"
-  - tenant: prod
-    subject:
-      kind: group
-      namespace: local
-      id: readers
-    role: "telemetry:read"
+tenants:
+  - name: prod
+    grants:
+      - subject:
+          kind: principal
+          namespace: organization
+          id: org/acme
+        role: "telemetry:read"
+
+      - subject:
+          kind: group
+          namespace: local
+          id: readers
+        role: "telemetry:read"
 
 data_sources:
   jwt:

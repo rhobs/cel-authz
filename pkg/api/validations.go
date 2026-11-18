@@ -34,13 +34,20 @@ func (a API) Valid() error {
 		return err
 	}
 
-	for i, grant := range a.Grants {
-		if err := grant.Valid(); err != nil {
-			return fmt.Errorf("grants[%d]: %w", i, err)
+	tenants := make(map[string]struct{}, len(a.Tenants))
+	for i, tenant := range a.Tenants {
+		if err := tenant.Valid(); err != nil {
+			return fmt.Errorf("tenants[%d]: %w", i, err)
 		}
-		if isLocalGroup(grant.Subject) {
-			if _, exists := groups[grant.Subject.ID]; !exists {
-				return fmt.Errorf("grants[%d]: unknown local group %q", i, grant.Subject.ID)
+		if _, exists := tenants[tenant.Name]; exists {
+			return fmt.Errorf("tenants[%d]: duplicate tenant name %q", i, tenant.Name)
+		}
+		tenants[tenant.Name] = struct{}{}
+		for j, grant := range tenant.Grants {
+			if isLocalGroup(grant.Subject) {
+				if _, exists := groups[grant.Subject.ID]; !exists {
+					return fmt.Errorf("tenants[%d].grants[%d]: unknown local group %q", i, j, grant.Subject.ID)
+				}
 			}
 		}
 	}
@@ -126,11 +133,21 @@ func (g Group) Valid() error {
 	return nil
 }
 
-// Valid checks the tenant, subject, and role named by a grant.
-func (g Grant) Valid() error {
-	if err := required("grant tenant", g.Tenant); err != nil {
+// Valid checks the tenant name and its grants.
+func (t Tenant) Valid() error {
+	if err := required("tenant name", t.Name); err != nil {
 		return err
 	}
+	for i, grant := range t.Grants {
+		if err := grant.Valid(); err != nil {
+			return fmt.Errorf("grants[%d]: %w", i, err)
+		}
+	}
+	return nil
+}
+
+// Valid checks the subject and role named by a grant.
+func (g Grant) Valid() error {
 	if err := g.Subject.Valid(); err != nil {
 		return fmt.Errorf("subject: %w", err)
 	}

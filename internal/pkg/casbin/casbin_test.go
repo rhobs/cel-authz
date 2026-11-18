@@ -32,9 +32,30 @@ func TestCompileRejectsInvalidReferences(t *testing.T) {
 		want   string
 	}{
 		{
+			name: "missing tenant name",
+			change: func(config *api.API) {
+				config.Tenants[0].Name = ""
+			},
+			want: "tenants[0]: tenant name",
+		},
+		{
+			name: "duplicate tenant",
+			change: func(config *api.API) {
+				config.Tenants = append(config.Tenants, config.Tenants[0])
+			},
+			want: "tenants[2]: duplicate tenant name",
+		},
+		{
+			name: "invalid nested grant",
+			change: func(config *api.API) {
+				config.Tenants[0].Grants[0].Role = ""
+			},
+			want: "tenants[0]: grants[0]: grant role",
+		},
+		{
 			name: "unknown local group",
 			change: func(config *api.API) {
-				config.Grants[0].Subject.ID = "missing"
+				config.Tenants[0].Grants[0].Subject.ID = "missing"
 			},
 			want: "unknown local group",
 		},
@@ -84,7 +105,9 @@ func TestSubjectKeySeparatesComponents(t *testing.T) {
 }
 
 func TestCompiledPolicyEnforcesRoles(t *testing.T) {
-	model, policy, err := Compile(loadCasbinFixture(t))
+	config := loadCasbinFixture(t)
+	config.Tenants = append(config.Tenants, api.Tenant{Name: "empty"})
+	model, policy, err := Compile(config)
 	if err != nil {
 		t.Fatalf("compile API: %v", err)
 	}
@@ -112,12 +135,24 @@ func TestCompiledPolicyEnforcesRoles(t *testing.T) {
 			tenant: "sandbox", role: "telemetry:read",
 		},
 		{
+			name: "tenant without grants", subject: api.SubjectRef{Kind: "principal", Namespace: "user", ID: "u123"},
+			tenant: "empty", role: "telemetry:read",
+		},
+		{
+			name: "unknown tenant", subject: api.SubjectRef{Kind: "principal", Namespace: "user", ID: "u123"},
+			tenant: "missing", role: "telemetry:read",
+		},
+		{
 			name: "external group grant", subject: api.SubjectRef{Kind: "group", Namespace: "role", ID: "telemetry-reader"},
 			tenant: "sandbox", role: "telemetry:read", want: true,
 		},
 		{
 			name: "escaped organization ID", subject: api.SubjectRef{Kind: "principal", Namespace: "organization", ID: "org/acme"},
 			tenant: "prod", role: "reports:read", want: true,
+		},
+		{
+			name: "principal tenant isolation", subject: api.SubjectRef{Kind: "principal", Namespace: "organization", ID: "org/acme"},
+			tenant: "sandbox", role: "reports:read",
 		},
 		{
 			name: "write grant", subject: api.SubjectRef{Kind: "principal", Namespace: "email", ID: "writer@example.test"},

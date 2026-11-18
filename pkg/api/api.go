@@ -8,11 +8,12 @@ import (
 )
 
 // API is the YAML authorization configuration. Role mappings define identity
-// extraction, groups and grants define access, and data sources select inputs.
+// extraction, groups and tenant grants define access, and data sources select
+// inputs.
 type API struct {
 	RoleMappings []RoleMapping `yaml:"role_mappings"`
 	Groups       []Group       `yaml:"groups"`
-	Grants       []Grant       `yaml:"grants"`
+	Tenants      []Tenant      `yaml:"tenants"`
 	DataSources  DataSources   `yaml:"data_sources"`
 }
 
@@ -90,9 +91,14 @@ type Group struct {
 	Members   []SubjectRef `yaml:"members"`
 }
 
-// Grant assigns a role to one principal or group within a tenant.
+// Tenant contains the grants for one named tenant.
+type Tenant struct {
+	Name   string  `yaml:"name"`
+	Grants []Grant `yaml:"grants"`
+}
+
+// Grant assigns a role to one principal or group in its enclosing tenant.
 type Grant struct {
-	Tenant  string     `yaml:"tenant"`
 	Subject SubjectRef `yaml:"subject"`
 	Role    string     `yaml:"role"`
 }

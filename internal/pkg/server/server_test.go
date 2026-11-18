@@ -103,6 +103,10 @@ func TestPrepareAuthorizationRejectsInvalidFiles(t *testing.T) {
 		{name: "empty", want: "is empty"},
 		{name: "malformed YAML", contents: []byte("data_sources: [\n"), want: "decode API config"},
 		{name: "unknown field", contents: []byte("unknown: true\n"), want: "field unknown not found"},
+		{name: "top-level grants", contents: append(append([]byte(nil), valid...), []byte("\ngrants: []\n")...), want: "field grants not found"},
+		{name: "grant tenant override", contents: []byte(strings.Replace(string(valid), "      - subject:", "      - tenant: sandbox\n        subject:", 1)), want: "field tenant not found"},
+		{name: "missing tenant name", contents: []byte(strings.Replace(string(valid), "  - name: prod-west", "  - name: ''", 1)), want: "tenants[0]: tenant name"},
+		{name: "duplicate tenant", contents: []byte(strings.Replace(string(valid), "data_sources:", "  - name: prod-west\n    grants: []\n\ndata_sources:", 1)), want: "duplicate tenant name"},
 		{name: "multiple documents", contents: append(append([]byte(nil), valid...), []byte("\n---\nrole_mappings: []\n")...), want: "multiple YAML documents"},
 		{name: "missing role attribute", contents: []byte(strings.Replace(string(valid), "    role: role", "    role: ''", 1)), want: "role attribute key"},
 	}

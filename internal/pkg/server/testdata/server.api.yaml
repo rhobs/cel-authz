@@ -7,13 +7,14 @@ role_mappings:
         namespace: organization
         claim: organization_id
 
-grants:
-  - tenant: prod-west
-    subject:
-      kind: principal
-      namespace: organization
-      id: org-acme
-    role: "metrics:read"
+tenants:
+  - name: prod-west
+    grants:
+      - subject:
+          kind: principal
+          namespace: organization
+          id: org-acme
+        role: "metrics:read"
 
 data_sources:
   jwt:

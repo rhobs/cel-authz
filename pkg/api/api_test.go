@@ -2,6 +2,7 @@ package api
 
 import (
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -39,8 +40,11 @@ func TestDecodeAPI(t *testing.T) {
 	if len(config.Groups) != 1 || config.Groups[0].Namespace != "local" || len(config.Groups[0].Members) != 1 {
 		t.Errorf("groups = %+v, want a local group with one member", config.Groups)
 	}
-	if len(config.Grants) != 1 || config.Grants[0].Subject.Namespace != "local" || config.Grants[0].Role != "telemetry:read" {
-		t.Errorf("grants = %+v, want a local group grant", config.Grants)
+	if len(config.Tenants) != 1 || config.Tenants[0].Name != "test" {
+		t.Fatalf("tenants = %+v, want the test tenant", config.Tenants)
+	}
+	if grants := config.Tenants[0].Grants; len(grants) != 1 || grants[0].Subject.Namespace != "local" || grants[0].Role != "telemetry:read" {
+		t.Errorf("grants = %+v, want a local group grant", grants)
 	}
 	if got := config.DataSources.JWT; got != (DynamicMetadataSource{Namespace: "envoy.filters.http.jwt_authn", Key: "rhobs_authz"}) {
 		t.Errorf("JWT source = %+v, want JWT filter metadata", got)
@@ -49,6 +53,23 @@ func TestDecodeAPI(t *testing.T) {
 		Namespace: "authz.test", Key: "attributes", Role: "role", Tenant: "tenant_id",
 	}) {
 		t.Errorf("attributes source = %+v, want role and tenant field mappings", got)
+	}
+}
+
+func TestAPIYAMLRoundTrip(t *testing.T) {
+	want := loadAPI(t, "testdata/api.yaml")
+	encoded, err := yaml.Marshal(want)
+	if err != nil {
+		t.Fatalf("marshal API: %v", err)
+	}
+	decoder := yaml.NewDecoder(strings.NewReader(string(encoded)))
+	decoder.KnownFields(true)
+	var got API
+	if err := decoder.Decode(&got); err != nil {
+		t.Fatalf("decode API: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("API after round trip = %+v, want %+v", got, want)
 	}
 }
 

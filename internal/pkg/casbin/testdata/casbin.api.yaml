@@ -41,34 +41,34 @@ groups:
         namespace: user
         id: u123
 
-grants:
-  - tenant: prod
-    subject:
-      kind: group
-      namespace: local
-      id: operators
-    role: "telemetry:read"
+tenants:
+  - name: prod
+    grants:
+      - subject:
+          kind: group
+          namespace: local
+          id: operators
+        role: "telemetry:read"
 
-  - tenant: prod
-    subject:
-      kind: principal
-      namespace: organization
-      id: org/acme
-    role: "reports:read"
+      - subject:
+          kind: principal
+          namespace: organization
+          id: org/acme
+        role: "reports:read"
 
-  - tenant: sandbox
-    subject:
-      kind: principal
-      namespace: email
-      id: writer@example.test
-    role: "telemetry:write"
+  - name: sandbox
+    grants:
+      - subject:
+          kind: principal
+          namespace: email
+          id: writer@example.test
+        role: "telemetry:write"
 
-  - tenant: sandbox
-    subject:
-      kind: group
-      namespace: role
-      id: telemetry-reader
-    role: "telemetry:read"
+      - subject:
+          kind: group
+          namespace: role
+          id: telemetry-reader
+        role: "telemetry:read"
 
 data_sources:
   jwt:

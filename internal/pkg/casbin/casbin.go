@@ -35,7 +35,7 @@ func SubjectKey(s api.SubjectRef) string {
 	return "subject/" + url.PathEscape(s.Kind) + "/" + url.PathEscape(s.Namespace) + "/" + url.PathEscape(s.ID)
 }
 
-// Compile converts roles, groups, and grants into a Casbin model and CSV
+// Compile converts groups and tenant grants into a Casbin model and CSV
 // policy. Role names come from grants. Use SubjectKey for each extracted
 // subject passed as r.sub.
 func Compile(config api.API) (modelConf, policyCSV []byte, err error) {
@@ -47,19 +47,24 @@ func Compile(config api.API) (modelConf, policyCSV []byte, err error) {
 	}
 
 	links := make(map[casbinRule]struct{})
-	tenants := make(map[string]struct{})
-	for _, grant := range config.Grants {
-		if err := grant.Valid(); err != nil {
-			return nil, nil, fmt.Errorf("grant for tenant %q: %w", grant.Tenant, err)
+	tenants := make(map[string]struct{}, len(config.Tenants))
+	for i, tenant := range config.Tenants {
+		if err := tenant.Valid(); err != nil {
+			return nil, nil, fmt.Errorf("tenants[%d]: %w", i, err)
 		}
-		roles[grant.Role] = struct{}{}
-		if isLocalGroup(grant.Subject) {
-			if _, ok := groups[SubjectKey(grant.Subject)]; !ok {
-				return nil, nil, fmt.Errorf("grant references unknown local group %q", grant.Subject.ID)
+		if _, exists := tenants[tenant.Name]; exists {
+			return nil, nil, fmt.Errorf("tenants[%d]: duplicate tenant name %q", i, tenant.Name)
+		}
+		tenants[tenant.Name] = struct{}{}
+		for j, grant := range tenant.Grants {
+			roles[grant.Role] = struct{}{}
+			if isLocalGroup(grant.Subject) {
+				if _, ok := groups[SubjectKey(grant.Subject)]; !ok {
+					return nil, nil, fmt.Errorf("tenants[%d].grants[%d]: unknown local group %q", i, j, grant.Subject.ID)
+				}
 			}
+			links[casbinRule{"g", SubjectKey(grant.Subject), RoleKey(grant.Role), tenant.Name}] = struct{}{}
 		}
-		links[casbinRule{"g", SubjectKey(grant.Subject), RoleKey(grant.Role), grant.Tenant}] = struct{}{}
-		tenants[grant.Tenant] = struct{}{}
 	}
 	for _, group := range config.Groups {
 		groupKey := SubjectKey(api.SubjectRef{Kind: api.SubjectKindGroup, Namespace: group.Namespace, ID: group.Name})

@@ -46,55 +46,52 @@ groups:
         namespace: user
         id: u123
 
-grants:
-  - tenant: prod-west
-    subject:
-      kind: principal
-      namespace: organization
-      id: org/acme
-    role: "metrics:read"
+tenants:
+  - name: prod-west
+    grants:
+      - subject:
+          kind: principal
+          namespace: organization
+          id: org/acme
+        role: "metrics:read"
 
-  - tenant: prod-west
-    subject:
-      kind: group
-      namespace: role
-      id: metrics-writer
-    role: "metrics:write"
+      - subject:
+          kind: group
+          namespace: role
+          id: metrics-writer
+        role: "metrics:write"
 
-  - tenant: prod-west
-    subject:
-      kind: group
-      namespace: local
-      id: operators
-    role: "logs:read"
+      - subject:
+          kind: group
+          namespace: local
+          id: operators
+        role: "logs:read"
 
-  - tenant: prod-west
-    subject:
-      kind: principal
-      namespace: user
-      id: direct-user
-    role: "logs:write"
+      - subject:
+          kind: principal
+          namespace: user
+          id: direct-user
+        role: "logs:write"
 
-  - tenant: prod-west
-    subject:
-      kind: principal
-      namespace: email
-      id: reader@example.test
-    role: "metrics:read"
+      - subject:
+          kind: principal
+          namespace: email
+          id: reader@example.test
+        role: "metrics:read"
 
-  - tenant: prod-west
-    subject:
-      kind: principal
-      namespace: partner
-      id: partner-account
-    role: "metrics:read"
+      - subject:
+          kind: principal
+          namespace: partner
+          id: partner-account
+        role: "metrics:read"
 
-  - tenant: sandbox
-    subject:
-      kind: principal
-      namespace: organization
-      id: org/acme
-    role: "metrics:write"
+  - name: sandbox
+    grants:
+      - subject:
+          kind: principal
+          namespace: organization
+          id: org/acme
+        role: "metrics:write"
 
 data_sources:
   jwt:

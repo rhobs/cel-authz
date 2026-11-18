@@ -19,7 +19,7 @@ func TestValidReceivers(t *testing.T) {
 	config := loadAPI(t, "testdata/api.yaml")
 	mapping := config.RoleMappings[0]
 	subjectMapping := mapping.Subjects[0]
-	grant := config.Grants[0]
+	grant := config.Tenants[0].Grants[0]
 	values := []struct {
 		name  string
 		value interface{ Valid() error }
@@ -30,6 +30,7 @@ func TestValidReceivers(t *testing.T) {
 		{name: "ClaimCondition", value: *subjectMapping.When},
 		{name: "ClaimPath", value: subjectMapping.Claim},
 		{name: "Group", value: config.Groups[0]},
+		{name: "Tenant", value: config.Tenants[0]},
 		{name: "Grant", value: grant},
 		{name: "SubjectRef", value: grant.Subject},
 		{name: "DataSources", value: config.DataSources},
@@ -50,12 +51,15 @@ func TestValidReceivers(t *testing.T) {
 	if err := (Group{Name: "empty", Namespace: "local"}).Valid(); err != nil {
 		t.Errorf("empty local group = %v", err)
 	}
+	if err := (Tenant{Name: "empty"}).Valid(); err != nil {
+		t.Errorf("tenant without grants = %v", err)
+	}
 }
 
 func TestValidReceiversRejectInvalidValues(t *testing.T) {
 	config := loadAPI(t, "testdata/api.yaml")
-	ref := config.Grants[0].Subject
-	grant := config.Grants[0]
+	ref := config.Tenants[0].Grants[0].Subject
+	grant := config.Tenants[0].Grants[0]
 	claim := ClaimPath{"email"}
 	tests := []struct {
 		name  string
@@ -76,9 +80,12 @@ func TestValidReceiversRejectInvalidValues(t *testing.T) {
 		{name: "empty claim component", value: &ClaimPath{"realm_access", ""}, want: "element 1"},
 		{name: "group namespace", value: Group{Name: "operators", Namespace: "external"}, want: "local namespace"},
 		{name: "group member", value: Group{Name: "operators", Namespace: "local", Members: []SubjectRef{{Kind: "robot", Namespace: "email", ID: "a"}}}, want: "members[0]"},
-		{name: "grant tenant", value: Grant{Subject: ref, Role: grant.Role}, want: "grant tenant"},
-		{name: "grant subject", value: Grant{Tenant: "test", Role: grant.Role}, want: "subject kind"},
-		{name: "grant role", value: Grant{Tenant: "test", Subject: ref}, want: "grant role"},
+		{name: "tenant name", value: Tenant{Grants: []Grant{grant}}, want: "tenant name"},
+		{name: "tenant whitespace", value: Tenant{Name: " test"}, want: "tenant name must not have surrounding whitespace"},
+		{name: "tenant control character", value: Tenant{Name: "test\nname"}, want: "tenant name must not contain control characters"},
+		{name: "tenant grant", value: Tenant{Name: "test", Grants: []Grant{{Subject: ref}}}, want: "grants[0]: grant role"},
+		{name: "grant subject", value: Grant{Role: grant.Role}, want: "subject kind"},
+		{name: "grant role", value: Grant{Subject: ref}, want: "grant role"},
 		{name: "subject kind", value: SubjectRef{Kind: "robot", Namespace: "email", ID: "a"}, want: "subject kind"},
 		{name: "subject namespace", value: SubjectRef{Kind: SubjectKindPrincipal, ID: "a"}, want: "subject namespace"},
 		{name: "subject ID", value: SubjectRef{Kind: SubjectKindPrincipal, Namespace: "email"}, want: "subject ID"},
@@ -106,6 +113,34 @@ func TestAPIValidRejectsInvalidReferences(t *testing.T) {
 		change func(*API)
 		want   string
 	}{
+		{
+			name: "duplicate tenant",
+			change: func(config *API) {
+				config.Tenants = append(config.Tenants, config.Tenants[0])
+			},
+			want: "tenants[1]: duplicate tenant name",
+		},
+		{
+			name: "missing tenant name",
+			change: func(config *API) {
+				config.Tenants[0].Name = ""
+			},
+			want: "tenants[0]: tenant name",
+		},
+		{
+			name: "invalid nested grant",
+			change: func(config *API) {
+				config.Tenants[0].Grants = append(config.Tenants[0].Grants, Grant{})
+			},
+			want: "tenants[0]: grants[1]: subject",
+		},
+		{
+			name: "unknown local group grant",
+			change: func(config *API) {
+				config.Tenants[0].Grants[0].Subject.ID = "missing"
+			},
+			want: "tenants[0].grants[0]: unknown local group",
+		},
 		{
 			name: "duplicate role mapping",
 			change: func(config *API) {

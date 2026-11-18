@@ -49,77 +49,71 @@ groups:
         namespace: email
         id: "analyst@example.com"
 
-# grants assign roles to subjects or groups for specific tenants.
-grants:
-  - tenant: prod-west
-    subject:
-      kind: principal
-      namespace: organization
-      id: org-acme
-    role: "metrics:read"
+# grants assign roles to subjects or groups within each tenant.
+tenants:
+  - name: prod-west
+    grants:
+      - subject:
+          kind: principal
+          namespace: organization
+          id: org-acme
+        role: "metrics:read"
 
-  - tenant: prod-west
-    subject:
-      kind: principal
-      namespace: organization
-      id: org-acme
-    role: "logs:read"
+      - subject:
+          kind: principal
+          namespace: organization
+          id: org-acme
+        role: "logs:read"
 
-  - tenant: prod-west
-    subject:
-      kind: principal
-      namespace: organization
-      id: org-acme
-    role: "traces:read"
+      - subject:
+          kind: principal
+          namespace: organization
+          id: org-acme
+        role: "traces:read"
 
-  - tenant: prod-west
-    subject:
-      kind: principal
-      namespace: organization
-      id: org-acme
-    role: "alerts:read"
+      - subject:
+          kind: principal
+          namespace: organization
+          id: org-acme
+        role: "alerts:read"
 
-  - tenant: prod-west
-    subject:
-      kind: principal
-      namespace: organization
-      id: org-acme
-    role: "silences:read"
+      - subject:
+          kind: principal
+          namespace: organization
+          id: org-acme
+        role: "silences:read"
 
-  - tenant: shared-demo
-    subject:
-      kind: principal
-      namespace: organization
-      id: org-acme
-    role: "metrics:read"
+  - name: shared-demo
+    grants:
+      - subject:
+          kind: principal
+          namespace: organization
+          id: org-acme
+        role: "metrics:read"
 
-  - tenant: shared-demo
-    subject:
-      kind: principal
-      namespace: user
-      id: u123
-    role: "logs:read"
+      - subject:
+          kind: principal
+          namespace: user
+          id: u123
+        role: "logs:read"
 
-  - tenant: shared-demo
-    subject:
-      kind: principal
-      namespace: email
-      id: "analyst@example.com"
-    role: "metrics:read"
+      - subject:
+          kind: principal
+          namespace: email
+          id: "analyst@example.com"
+        role: "metrics:read"
 
-  - tenant: shared-demo
-    subject:
-      kind: group
-      namespace: role
-      id: trace-reader
-    role: "traces:read"
+      - subject:
+          kind: group
+          namespace: role
+          id: trace-reader
+        role: "traces:read"
 
-  - tenant: shared-demo
-    subject:
-      kind: group
-      namespace: local
-      id: my-custom-trace-access-group
-    role: "traces:read"
+      - subject:
+          kind: group
+          namespace: local
+          id: my-custom-trace-access-group
+        role: "traces:read"
 
 # data_sources select the two filter metadata inputs used for authorization.
 # jwt contains claims from the Envoy JWT authn filter.
