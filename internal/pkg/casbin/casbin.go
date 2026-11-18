@@ -24,32 +24,19 @@ func SubjectKey(s api.SubjectRef) string {
 }
 
 // Compile returns the embedded model and CSV policy from groups and tenant
-// grants. Use SubjectKey for each extracted subject passed as r.sub.
+// grants after validating the API. Use SubjectKey for extracted subjects.
 func Compile(config api.API) (modelConf, policyCSV []byte, err error) {
-	roles := make(map[string]struct{})
-
-	groups, err := indexGroups(config.Groups)
-	if err != nil {
-		return nil, nil, err
+	if err := config.Valid(); err != nil {
+		return nil, nil, fmt.Errorf("validate API: %w", err)
 	}
+	roles := make(map[string]struct{})
 
 	links := make(map[casbinRule]struct{})
 	tenants := make(map[string]struct{}, len(config.Tenants))
-	for i, tenant := range config.Tenants {
-		if err := tenant.Valid(); err != nil {
-			return nil, nil, fmt.Errorf("tenants[%d]: %w", i, err)
-		}
-		if _, exists := tenants[tenant.Name]; exists {
-			return nil, nil, fmt.Errorf("tenants[%d]: duplicate tenant name %q", i, tenant.Name)
-		}
+	for _, tenant := range config.Tenants {
 		tenants[tenant.Name] = struct{}{}
-		for j, grant := range tenant.Grants {
+		for _, grant := range tenant.Grants {
 			roles[grant.Role] = struct{}{}
-			if isLocalGroup(grant.Subject) {
-				if _, ok := groups[SubjectKey(grant.Subject)]; !ok {
-					return nil, nil, fmt.Errorf("tenants[%d].grants[%d]: unknown local group %q", i, j, grant.Subject.ID)
-				}
-			}
 			links[casbinRule{"g", SubjectKey(grant.Subject), RoleKey(grant.Role), tenant.Name}] = struct{}{}
 		}
 	}
@@ -95,59 +82,4 @@ func sortedRules(set map[casbinRule]struct{}) []casbinRule {
 		return slices.Compare(a[:], b[:])
 	})
 	return rules
-}
-
-func isLocalGroup(ref api.SubjectRef) bool {
-	return ref.Kind == api.SubjectKindGroup && ref.Namespace == "local"
-}
-
-func indexGroups(groups []api.Group) (map[string]api.Group, error) {
-	byKey := make(map[string]api.Group, len(groups))
-	for _, group := range groups {
-		if err := group.Valid(); err != nil {
-			return nil, fmt.Errorf("configured group %q: %w", group.Name, err)
-		}
-		key := SubjectKey(api.SubjectRef{Kind: api.SubjectKindGroup, Namespace: group.Namespace, ID: group.Name})
-		if _, exists := byKey[key]; exists {
-			return nil, fmt.Errorf("duplicate configured group %q", group.Name)
-		}
-		byKey[key] = group
-	}
-	for _, group := range groups {
-		for _, member := range group.Members {
-			if isLocalGroup(member) {
-				if _, exists := byKey[SubjectKey(member)]; !exists {
-					return nil, fmt.Errorf("group %q references unknown local group %q", group.Name, member.ID)
-				}
-			}
-		}
-	}
-
-	state := make(map[string]uint8, len(groups))
-	var visit func(string) error
-	visit = func(key string) error {
-		if state[key] == 1 {
-			return fmt.Errorf("configured groups contain a cycle at %q", byKey[key].Name)
-		}
-		if state[key] == 2 {
-			return nil
-		}
-		state[key] = 1
-		for _, member := range byKey[key].Members {
-			if isLocalGroup(member) {
-				if err := visit(SubjectKey(member)); err != nil {
-					return err
-				}
-			}
-		}
-		state[key] = 2
-		return nil
-	}
-	for _, group := range groups {
-		key := SubjectKey(api.SubjectRef{Kind: api.SubjectKindGroup, Namespace: group.Namespace, ID: group.Name})
-		if err := visit(key); err != nil {
-			return nil, err
-		}
-	}
-	return byKey, nil
 }

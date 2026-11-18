@@ -165,7 +165,7 @@ func TestRunRejectsInvalidAPIConfigBeforeListening(t *testing.T) {
 		GRPCAddr:      "invalid listen address",
 		HTTPAddr:      "invalid listen address",
 	})
-	if err == nil || !strings.Contains(err.Error(), "validate API config") || !strings.Contains(err.Error(), "jwt") {
+	if err == nil || !strings.Contains(err.Error(), "validate API:") || !strings.Contains(err.Error(), "jwt") {
 		t.Errorf("Run() error = %v, want API validation error before listening", err)
 	}
 }

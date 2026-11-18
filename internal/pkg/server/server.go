@@ -143,10 +143,6 @@ func prepareAuthorization(path string) (authorizationConfig, error) {
 	} else if !errors.Is(err, io.EOF) {
 		return authorizationConfig{}, fmt.Errorf("decode API config %q: %w", path, err)
 	}
-	if err := config.Valid(); err != nil {
-		return authorizationConfig{}, fmt.Errorf("validate API config %q: %w", path, err)
-	}
-
 	modelConf, policyCSV, err := casbin.Compile(config)
 	if err != nil {
 		return authorizationConfig{}, fmt.Errorf("compile API config %q: %w", path, err)

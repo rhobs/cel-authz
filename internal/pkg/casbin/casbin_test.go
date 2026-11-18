@@ -32,6 +32,20 @@ func TestCompileRejectsInvalidReferences(t *testing.T) {
 		want   string
 	}{
 		{
+			name: "invalid role mapping",
+			change: func(config *api.API) {
+				config.RoleMappings[0].Issuer = ""
+			},
+			want: "JWT issuer",
+		},
+		{
+			name: "invalid data source",
+			change: func(config *api.API) {
+				config.DataSources.JWT.Key = ""
+			},
+			want: "data_sources: jwt: dynamic metadata key",
+		},
+		{
 			name: "missing tenant name",
 			change: func(config *api.API) {
 				config.Tenants[0].Name = ""
