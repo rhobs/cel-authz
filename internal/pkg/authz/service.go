@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"reflect"
 	"time"
 
 	corev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
@@ -35,7 +36,12 @@ type Service struct {
 	logger   *slog.Logger
 }
 
+// NewService creates a new Service with the given configuration, policy enforcer, tracer, and metrics.
 func NewService(config api.API, enforcer policyEnforcer, tracer trace.Tracer, metrics *observability.Metrics) *Service {
+	value := reflect.ValueOf(enforcer)
+	if !value.IsValid() || (value.Kind() == reflect.Pointer && value.IsNil()) {
+		panic("policy enforcer must not be nil")
+	}
 	return &Service{config: config, enforcer: enforcer, tracer: tracer, metrics: metrics, logger: slog.Default()}
 }
 
@@ -64,13 +70,6 @@ func (s *Service) Check(ctx context.Context, request *authv3.CheckRequest) (*aut
 		recordCheckError(span, err, "input resolution failed")
 		return deniedResponse(span, "Invalid authorization context"), nil
 	}
-	if s.enforcer == nil {
-		reason = "evaluation_error"
-		logError = errors.New("policy enforcer is not configured")
-		recordCheckError(span, logError, "policy evaluation failed")
-		return deniedResponse(span, "Access denied"), nil
-	}
-
 	for _, subject := range inputs.SubjectKeys {
 		allowed, enforceErr := s.enforcer.Enforce(subject, inputs.Tenant, inputs.RoleKey)
 		if enforceErr != nil {

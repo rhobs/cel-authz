@@ -287,14 +287,25 @@ func TestCheckEnforcerErrorHardStops(t *testing.T) {
 		t.Errorf("error subject = %q, want organization subject", got)
 	}
 
-	service, exporter, _ = newTracedService(t, config, nil)
-	response, err = service.Check(context.Background(), newInputRequest())
-	if err != nil {
-		t.Fatalf("Check() without enforcer error = %v", err)
+}
+
+func TestNewServicePanicsWithoutEnforcer(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		enforcer policyEnforcer
+	}{
+		{name: "nil interface"},
+		{name: "nil Casbin pointer", enforcer: (*casbinv2.Enforcer)(nil)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			defer func() {
+				if got := recover(); got != "policy enforcer must not be nil" {
+					t.Errorf("NewService panic = %v, want a missing enforcer panic", got)
+				}
+			}()
+			NewService(api.API{}, test.enforcer, nil, nil)
+		})
 	}
-	check = onlyCheckSpan(t, exporter)
-	expectDenied(t, response, check, "Access denied", "evaluation_error")
-	expectTraceError(t, check, "policy enforcer is not configured")
 }
 
 type failingEnforcer struct {

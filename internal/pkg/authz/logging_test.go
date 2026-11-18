@@ -20,7 +20,6 @@ func TestCheckLogging(t *testing.T) {
 		deny       bool
 		invalid    bool
 		fail       bool
-		missing    bool
 		unsampled  bool
 		wantLevel  string
 		wantReason string
@@ -32,7 +31,6 @@ func TestCheckLogging(t *testing.T) {
 		{name: "denial at debug", minimum: slog.LevelDebug, deny: true, wantLevel: "DEBUG", wantReason: "no_grant"},
 		{name: "invalid input at debug", minimum: slog.LevelDebug, invalid: true, wantLevel: "DEBUG", wantReason: "invalid_context"},
 		{name: "evaluation failure at info", minimum: slog.LevelInfo, fail: true, wantLevel: "ERROR", wantReason: "evaluation_error"},
-		{name: "missing enforcer at info", minimum: slog.LevelInfo, missing: true, wantLevel: "ERROR", wantReason: "evaluation_error"},
 		{name: "unsampled denial", minimum: slog.LevelDebug, deny: true, unsampled: true, wantLevel: "DEBUG", wantReason: "no_grant"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -40,8 +38,6 @@ func TestCheckLogging(t *testing.T) {
 			var enforcer policyEnforcer = compiledEnforcer(t, config)
 			if test.fail {
 				enforcer = sensitiveErrorEnforcer{}
-			} else if test.missing {
-				enforcer = nil
 			}
 			service, exporter, _ := newTracedService(t, config, enforcer)
 			var output bytes.Buffer
