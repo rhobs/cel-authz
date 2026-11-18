@@ -156,6 +156,12 @@ listener. It does not depend on the collector.
 ## Development
 
 `make tools` builds the required `golangci-lint` version. `make lint`
-checks formatting and runs the linter. `make test` runs all tests,
+checks formatting and runs the linter. `make test` runs the Go tests,
 including the server integration test. `make update-golden` updates
 the Casbin golden files in `internal/pkg/casbin/testdata`.
+
+Install `envoy` on `PATH` and run `make test-integration` to include
+the tests with a real Envoy process. These tests use the `integration`
+build tag and the config in `internal/pkg/server/testdata/envoy.yaml.tmpl`.
+They check JWT verification, access decisions, and trace propagation.
+The test services use local ports and a generated signing key.
