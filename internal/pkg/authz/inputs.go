@@ -31,6 +31,8 @@ type ResolvedInputs struct {
 	SubjectKeys []string
 }
 
+const issuerClaim = "iss"
+
 // ResolveInputs maps a CheckRequest and a validated API config to ResolvedInputs.
 func ResolveInputs(config api.API, request *authv3.CheckRequest) (ResolvedInputs, error) {
 	inputs, _, err := resolveInputsForCheck(config, request)
@@ -63,7 +65,7 @@ func resolveInputsForCheck(config api.API, request *authv3.CheckRequest) (inputs
 	if err != nil {
 		return inputs, "", err
 	}
-	issuer, _ = claims["iss"].(string)
+	issuer, _ = claims[issuerClaim].(string)
 	inputs.SubjectKeys, err = resolveSubjects(config.RoleMappings, claims)
 	return inputs, issuer, err
 }
@@ -138,7 +140,7 @@ func emptySourceValue(value *structpb.Value) bool {
 }
 
 func resolveSubjects(mappings []api.RoleMapping, claims map[string]any) ([]string, error) {
-	issuer, ok := claims["iss"].(string)
+	issuer, ok := claims[issuerClaim].(string)
 	if !ok || issuer == "" {
 		return nil, fmt.Errorf("%w: %s: iss claim must be a non-empty string", ErrInvalidJWT, api.JWTSourceName)
 	}
@@ -147,7 +149,7 @@ func resolveSubjects(mappings []api.RoleMapping, claims map[string]any) ([]strin
 	seen := make(map[string]struct{})
 	matchedIssuer := false
 	for _, mapping := range mappings {
-		if mapping.Type != "jwt" || mapping.Issuer != issuer {
+		if mapping.Type != api.JWTSourceName || mapping.Issuer != issuer {
 			continue
 		}
 		matchedIssuer = true

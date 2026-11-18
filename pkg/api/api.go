@@ -125,7 +125,7 @@ type DataSources struct {
 }
 
 const (
-	// JWTSourceName is the YAML key for JWT filter metadata.
+	// JWTSourceName is the JWT mapping type and data source key.
 	JWTSourceName = "jwt"
 	// AttributesSourceName is the YAML key for authorization filter metadata.
 	AttributesSourceName = "attributes"

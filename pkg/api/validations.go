@@ -60,7 +60,7 @@ func (a API) Valid() error {
 
 // Valid checks the identity source and its subject mappings.
 func (m RoleMapping) Valid() error {
-	if m.Type != "jwt" {
+	if m.Type != JWTSourceName {
 		return fmt.Errorf("unsupported role mapping type %q", m.Type)
 	}
 	if err := required("role mapping name", m.Name); err != nil {

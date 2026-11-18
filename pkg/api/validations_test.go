@@ -67,9 +67,9 @@ func TestValidReceiversRejectInvalidValues(t *testing.T) {
 		want  string
 	}{
 		{name: "mapping type", value: RoleMapping{Type: "opaque"}, want: "unsupported role mapping type"},
-		{name: "mapping name", value: RoleMapping{Type: "jwt", Issuer: "https://idp.test", Subjects: config.RoleMappings[0].Subjects}, want: "role mapping name"},
-		{name: "mapping issuer", value: RoleMapping{Type: "jwt", Name: "sso", Subjects: config.RoleMappings[0].Subjects}, want: "JWT issuer"},
-		{name: "mapping subjects", value: RoleMapping{Type: "jwt", Name: "sso", Issuer: "https://idp.test"}, want: "at least one subject"},
+		{name: "mapping name", value: RoleMapping{Type: JWTSourceName, Issuer: "https://idp.test", Subjects: config.RoleMappings[0].Subjects}, want: "role mapping name"},
+		{name: "mapping issuer", value: RoleMapping{Type: JWTSourceName, Name: "sso", Subjects: config.RoleMappings[0].Subjects}, want: "JWT issuer"},
+		{name: "mapping subjects", value: RoleMapping{Type: JWTSourceName, Name: "sso", Issuer: "https://idp.test"}, want: "at least one subject"},
 		{name: "subject mapping kind", value: SubjectMapping{Kind: "robot", Namespace: "email", Claim: &claim}, want: "subject kind"},
 		{name: "subject mapping namespace", value: SubjectMapping{Kind: SubjectKindPrincipal, Claim: &claim}, want: "subject namespace"},
 		{name: "subject mapping claim", value: SubjectMapping{Kind: SubjectKindPrincipal, Namespace: "email"}, want: "claim path"},
