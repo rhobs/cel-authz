@@ -84,18 +84,36 @@ Startup fails before either listener opens if the file cannot be read.
 It also fails if the YAML or API values are invalid, or if Casbin
 cannot load the policy.
 
-Use these flags to change the listen addresses and tracing settings:
+Use these flags to change the server settings:
 
 | Flag | Default | Purpose |
 | --- | --- | --- |
 | `-api-config` | required | API YAML file |
 | `-grpc-addr` | `:9000` | gRPC listen address |
 | `-http-addr` | `:8080` | Probe and metrics listen address |
+| `-log-level` | `info` | Minimum log level: debug, info, warn, error |
 | `-service-name` | `rhobs-authz` | Trace service name |
 | `-otlp-endpoint` | `localhost:4317` | OTLP gRPC collector address |
 | `-otlp-insecure` | `false` | Use plaintext OTLP |
 | `-otlp-timeout` | `5s` | OTLP export timeout |
 | `-trace-sample-ratio` | `1` | Root trace sample ratio (0 to 1) |
+
+## Logging
+
+The service writes structured text logs to stderr with `slog`.
+Set `-log-level` to `debug`, `info`, `warn`, or `error`. The default is
+`info`. Startup logs include policy counts and listener addresses.
+Shutdown logs include warnings if a graceful stop fails.
+
+Each authorization check has one debug log with its decision, reason,
+tenant, role, and trace and span IDs. Policy evaluation failures use the
+error level. Normal denials and invalid requests stay at debug.
+Use `ext_authz_check_duration_seconds` for check durations.
+Logs omit JWT payloads, request headers, subject IDs, and query strings.
+Use the trace ID to find more detail in the trace.
+
+Probe and metrics requests do not produce access logs. HTTP server
+errors and OpenTelemetry errors also use `slog`.
 
 ## Tracing
 

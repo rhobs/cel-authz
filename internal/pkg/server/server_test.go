@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,7 +25,7 @@ func TestParseFlags(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseFlags() error = %v", err)
 	}
-	if defaults.APIConfigPath != "api.yaml" || defaults.GRPCAddr != ":9000" || defaults.HTTPAddr != ":8080" || defaults.Trace.ServiceName != "rhobs-authz" || defaults.Trace.Endpoint != "localhost:4317" || defaults.Trace.Insecure || defaults.Trace.SampleRatio != 1 {
+	if defaults.APIConfigPath != "api.yaml" || defaults.GRPCAddr != ":9000" || defaults.HTTPAddr != ":8080" || defaults.LogLevel != slog.LevelInfo || defaults.Trace.ServiceName != "rhobs-authz" || defaults.Trace.Endpoint != "localhost:4317" || defaults.Trace.Insecure || defaults.Trace.SampleRatio != 1 {
 		t.Fatalf("default config = %+v", defaults)
 	}
 
@@ -43,6 +44,33 @@ func TestParseFlags(t *testing.T) {
 	}
 	if config.APIConfigPath != "overridden.yaml" || config.GRPCAddr != "127.0.0.1:9001" || config.HTTPAddr != "127.0.0.1:8081" || config.Trace.ServiceName != "authz-test" || config.Trace.Endpoint != "collector:4317" || !config.Trace.Insecure || config.Trace.Timeout != 2*time.Second || config.Trace.SampleRatio != 0.25 {
 		t.Fatalf("override config = %+v", config)
+	}
+}
+
+func TestParseFlagsLogLevel(t *testing.T) {
+	for _, test := range []struct {
+		input string
+		want  slog.Level
+	}{
+		{input: "debug", want: slog.LevelDebug},
+		{input: "INFO", want: slog.LevelInfo},
+		{input: "warn", want: slog.LevelWarn},
+		{input: "error", want: slog.LevelError},
+	} {
+		t.Run(test.input, func(t *testing.T) {
+			config, err := ParseFlags([]string{"-api-config=api.yaml", "-log-level=" + test.input})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if config.LogLevel != test.want {
+				t.Errorf("log level = %v, want %v", config.LogLevel, test.want)
+			}
+		})
+	}
+	for _, level := range []string{"", "verbose", "trace"} {
+		if _, err := ParseFlags([]string{"-api-config=api.yaml", "-log-level=" + level}); err == nil {
+			t.Errorf("accepted invalid log level %q", level)
+		}
 	}
 }
 

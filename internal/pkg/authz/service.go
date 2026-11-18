@@ -3,6 +3,7 @@ package authz
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	corev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
@@ -31,23 +32,27 @@ type Service struct {
 	enforcer policyEnforcer
 	tracer   trace.Tracer
 	metrics  *observability.Metrics
+	logger   *slog.Logger
 }
 
 func NewService(config api.API, enforcer policyEnforcer, tracer trace.Tracer, metrics *observability.Metrics) *Service {
-	return &Service{config: config, enforcer: enforcer, tracer: tracer, metrics: metrics}
+	return &Service{config: config, enforcer: enforcer, tracer: tracer, metrics: metrics, logger: slog.Default()}
 }
 
 func (s *Service) Check(ctx context.Context, request *authv3.CheckRequest) (*authv3.CheckResponse, error) {
 	started := time.Now()
 	ctx = extractEnvoyTraceContext(ctx)
-	_, span := s.tracer.Start(ctx, "ext_authz.Check", trace.WithSpanKind(trace.SpanKindServer))
+	ctx, span := s.tracer.Start(ctx, "ext_authz.Check", trace.WithSpanKind(trace.SpanKindServer))
 	decision, reason := "deny", "invalid_context"
+	var inputs ResolvedInputs
+	var logError error
 	defer func() {
 		span.SetAttributes(
 			attribute.String("ext_authz.decision", decision),
 			attribute.String("ext_authz.reason", reason),
 		)
 		s.metrics.ObserveCheck(decision, time.Since(started))
+		s.logCheck(ctx, span.SpanContext(), inputs, decision, reason, logError)
 		span.End()
 	}()
 	recordRequestTrace(span, request)
@@ -55,12 +60,14 @@ func (s *Service) Check(ctx context.Context, request *authv3.CheckRequest) (*aut
 	inputs, issuer, err := resolveInputsForCheck(s.config, request)
 	recordCheckInputs(span, inputs, issuer)
 	if err != nil {
+		logError = err
 		recordCheckError(span, err, "input resolution failed")
 		return deniedResponse(span, "Invalid authorization context"), nil
 	}
 	if s.enforcer == nil {
 		reason = "evaluation_error"
-		recordCheckError(span, errors.New("policy enforcer is not configured"), "policy evaluation failed")
+		logError = errors.New("policy enforcer is not configured")
+		recordCheckError(span, logError, "policy evaluation failed")
 		return deniedResponse(span, "Access denied"), nil
 	}
 
@@ -68,6 +75,8 @@ func (s *Service) Check(ctx context.Context, request *authv3.CheckRequest) (*aut
 		allowed, enforceErr := s.enforcer.Enforce(subject, inputs.Tenant, inputs.RoleKey)
 		if enforceErr != nil {
 			reason = "evaluation_error"
+			// Enforcer errors can contain subject values.
+			logError = errors.New("policy evaluation failed")
 			span.SetAttributes(attribute.String("ext_authz.error_subject", subject))
 			recordCheckError(span, enforceErr, "policy evaluation failed")
 			return deniedResponse(span, "Access denied"), nil

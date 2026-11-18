@@ -34,6 +34,7 @@ type Config struct {
 	APIConfigPath string
 	GRPCAddr      string
 	HTTPAddr      string
+	LogLevel      slog.Level
 	Trace         observability.TraceConfig
 }
 
@@ -43,6 +44,7 @@ func ParseFlags(args []string) (Config, error) {
 	flags.StringVar(&config.APIConfigPath, "api-config", "", "path to authorization API YAML")
 	flags.StringVar(&config.GRPCAddr, "grpc-addr", ":9000", "gRPC authorization listen address")
 	flags.StringVar(&config.HTTPAddr, "http-addr", ":8080", "HTTP probes and metrics listen address")
+	flags.TextVar(&config.LogLevel, "log-level", slog.LevelInfo, "minimum log level: debug, info, warn, error")
 	flags.StringVar(&config.Trace.ServiceName, "service-name", "rhobs-authz", "trace service name")
 	flags.StringVar(&config.Trace.Endpoint, "otlp-endpoint", "localhost:4317", "OTLP gRPC collector address")
 	flags.BoolVar(&config.Trace.Insecure, "otlp-insecure", false, "use plaintext for the OTLP connection")
@@ -89,10 +91,19 @@ type authorizationConfig struct {
 }
 
 func Run(ctx context.Context, config Config) error {
+	slog.InfoContext(ctx, "starting authz server", "api_config", config.APIConfigPath,
+		"log_level", config.LogLevel.String())
 	authorization, err := prepareAuthorization(config.APIConfigPath)
 	if err != nil {
 		return err
 	}
+	grants := 0
+	for _, tenant := range authorization.api.Tenants {
+		grants += len(tenant.Grants)
+	}
+	slog.InfoContext(ctx, "authorization policy loaded",
+		"role_mappings", len(authorization.api.RoleMappings), "groups", len(authorization.api.Groups),
+		"tenants", len(authorization.api.Tenants), "grants", grants)
 
 	grpcListener, err := net.Listen("tcp", config.GRPCAddr)
 	if err != nil {
@@ -152,13 +163,18 @@ func serve(ctx context.Context, grpcListener, httpListener net.Listener, traceCo
 	if err != nil {
 		return err
 	}
+	slog.DebugContext(ctx, "tracing configured", "service", traceConfig.ServiceName,
+		"sample_ratio", traceConfig.SampleRatio)
 
 	application := newApp(provider, observability.NewMetrics(), authorization)
 	serveErr := application.serve(ctx, grpcListener, httpListener)
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	if err := provider.Shutdown(shutdownCtx); err != nil {
-		slog.Warn("flush traces", "error", err)
+		slog.WarnContext(shutdownCtx, "could not flush traces", "error", err)
+	}
+	if serveErr == nil {
+		slog.InfoContext(shutdownCtx, "authz server stopped")
 	}
 	return serveErr
 }
@@ -178,6 +194,7 @@ func newApp(provider trace.TracerProvider, metrics *observability.Metrics, autho
 	application.httpServer = &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
+		ErrorLog:          slog.NewLogLogger(slog.Default().Handler(), slog.LevelError),
 	}
 	return application
 }
@@ -199,7 +216,7 @@ func (a *app) serve(ctx context.Context, grpcListener, httpListener net.Listener
 		results <- serveResult{component: "HTTP", err: a.httpServer.Serve(httpListener)}
 	}()
 	a.ready.Store(true)
-	slog.Info("authz server listening", "grpc", grpcListener.Addr(), "http", httpListener.Addr())
+	slog.InfoContext(ctx, "authz server listening", "grpc", grpcListener.Addr(), "http", httpListener.Addr())
 
 	var first *serveResult
 	select {
@@ -208,6 +225,11 @@ func (a *app) serve(ctx context.Context, grpcListener, httpListener net.Listener
 		first = &result
 	}
 	a.ready.Store(false)
+	if first == nil {
+		slog.InfoContext(ctx, "stopping authz server", "reason", "shutdown_requested")
+	} else {
+		slog.InfoContext(ctx, "stopping authz server", "reason", "listener_stopped", "component", first.component)
+	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
@@ -223,6 +245,7 @@ func (a *app) serve(ctx context.Context, grpcListener, httpListener net.Listener
 	select {
 	case <-grpcStopped:
 	case <-shutdownCtx.Done():
+		slog.WarnContext(shutdownCtx, "forcing gRPC shutdown", "timeout", shutdownTimeout)
 		a.grpcServer.Stop()
 		<-grpcStopped
 	}
