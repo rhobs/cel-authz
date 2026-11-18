@@ -108,6 +108,9 @@ Each authorization check has one debug log with its decision, reason,
 tenant, role, and trace and span IDs. Policy evaluation failures use the
 error level. Normal denials and invalid requests stay at debug.
 Use `ext_authz_check_duration_seconds` for check durations.
+Input failures use specific reasons: `invalid_request`, `invalid_attributes`,
+`invalid_tenant`, `invalid_role`, `invalid_jwt`, `unknown_issuer`, or
+`no_subjects`. The HTTP 403 response keeps the generic error message.
 Logs omit JWT payloads, request headers, subject IDs, and query strings.
 Use the trace ID to find more detail in the trace.
 

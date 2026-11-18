@@ -29,7 +29,7 @@ func TestCheckLogging(t *testing.T) {
 		{name: "invalid input is quiet at info", minimum: slog.LevelInfo, invalid: true},
 		{name: "allow at debug", minimum: slog.LevelDebug, wantLevel: "DEBUG", wantReason: "matched_grant"},
 		{name: "denial at debug", minimum: slog.LevelDebug, deny: true, wantLevel: "DEBUG", wantReason: "no_grant"},
-		{name: "invalid input at debug", minimum: slog.LevelDebug, invalid: true, wantLevel: "DEBUG", wantReason: "invalid_context"},
+		{name: "invalid input at debug", minimum: slog.LevelDebug, invalid: true, wantLevel: "DEBUG", wantReason: "invalid_request"},
 		{name: "evaluation failure at info", minimum: slog.LevelInfo, fail: true, wantLevel: "ERROR", wantReason: "evaluation_error"},
 		{name: "unsampled denial", minimum: slog.LevelDebug, deny: true, unsampled: true, wantLevel: "DEBUG", wantReason: "no_grant"},
 	} {

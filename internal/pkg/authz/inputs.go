@@ -13,6 +13,17 @@ import (
 	"rhobs-authz-new/pkg/api"
 )
 
+// Sentinel errors returned by ResolveInputs classify authorization input failures.
+var (
+	ErrInvalidRequest    = errors.New("invalid request")
+	ErrInvalidAttributes = errors.New("invalid attributes")
+	ErrInvalidTenant     = errors.New("invalid tenant")
+	ErrInvalidRole       = errors.New("invalid role")
+	ErrInvalidJWT        = errors.New("invalid JWT inputs")
+	ErrUnknownIssuer     = errors.New("unknown JWT issuer")
+	ErrNoSubjects        = errors.New("no authorization subjects")
+)
+
 // ResolvedInputs holds the tenant, required role, and resolved subjects.
 type ResolvedInputs struct {
 	Tenant      string
@@ -31,7 +42,7 @@ func ResolveInputs(config api.API, request *authv3.CheckRequest) (ResolvedInputs
 
 func resolveInputsForCheck(config api.API, request *authv3.CheckRequest) (inputs ResolvedInputs, issuer string, err error) {
 	if request == nil {
-		return inputs, "", errors.New("check request is nil")
+		return inputs, "", fmt.Errorf("%w: check request is nil", ErrInvalidRequest)
 	}
 	attributes := request.GetAttributes()
 
@@ -41,11 +52,11 @@ func resolveInputsForCheck(config api.API, request *authv3.CheckRequest) (inputs
 	}
 	inputs.Tenant, err = resolveAttributeString("tenant", config.DataSources.Attributes.Tenant, metadata)
 	if err != nil {
-		return inputs, "", err
+		return inputs, "", fmt.Errorf("%w: %w", ErrInvalidTenant, err)
 	}
 	role, err := resolveAttributeString("role", config.DataSources.Attributes.Role, metadata)
 	if err != nil {
-		return inputs, "", err
+		return inputs, "", fmt.Errorf("%w: %w", ErrInvalidRole, err)
 	}
 	inputs.RoleKey = casbin.RoleKey(role)
 	claims, err := resolveClaims(config.DataSources.JWT, attributes)
@@ -60,11 +71,11 @@ func resolveInputsForCheck(config api.API, request *authv3.CheckRequest) (inputs
 func resolveAttributeObject(source api.AttributesSource, attributes *authv3.AttributeContext) (*structpb.Struct, error) {
 	value := valueFromMetadata(source.Namespace, source.Key, attributes)
 	if emptySourceValue(value) {
-		return nil, errors.New(api.AttributesSourceName + ": no non-empty source")
+		return nil, fmt.Errorf("%w: %s: no non-empty source", ErrInvalidAttributes, api.AttributesSourceName)
 	}
 	object, ok := value.GetKind().(*structpb.Value_StructValue)
 	if !ok || object.StructValue == nil {
-		return nil, errors.New(api.AttributesSourceName + ": value must be an object")
+		return nil, fmt.Errorf("%w: %s: value must be an object", ErrInvalidAttributes, api.AttributesSourceName)
 	}
 	return object.StructValue, nil
 }
@@ -88,21 +99,21 @@ func resolveClaims(source api.DynamicMetadataSource, attributes *authv3.Attribut
 	const name = api.JWTSourceName
 	value := valueFromMetadata(source.Namespace, source.Key, attributes)
 	if emptySourceValue(value) {
-		return nil, errors.New(name + ": no non-empty source")
+		return nil, fmt.Errorf("%w: %s: no non-empty source", ErrInvalidJWT, name)
 	}
 	var claims map[string]any
 	switch payload := value.GetKind().(type) {
 	case *structpb.Value_StringValue:
 		if err := json.Unmarshal([]byte(payload.StringValue), &claims); err != nil {
-			return nil, fmt.Errorf("%s: payload must be a JSON object", name)
+			return nil, fmt.Errorf("%w: %s: payload must be a JSON object", ErrInvalidJWT, name)
 		}
 	case *structpb.Value_StructValue:
 		claims = payload.StructValue.AsMap()
 	default:
-		return nil, fmt.Errorf("%s: payload must be an object or JSON object string", name)
+		return nil, fmt.Errorf("%w: %s: payload must be an object or JSON object string", ErrInvalidJWT, name)
 	}
 	if len(claims) == 0 {
-		return nil, fmt.Errorf("%s: payload must be a non-empty object", name)
+		return nil, fmt.Errorf("%w: %s: payload must be a non-empty object", ErrInvalidJWT, name)
 	}
 	return claims, nil
 }
@@ -129,7 +140,7 @@ func emptySourceValue(value *structpb.Value) bool {
 func resolveSubjects(mappings []api.RoleMapping, claims map[string]any) ([]string, error) {
 	issuer, ok := claims["iss"].(string)
 	if !ok || issuer == "" {
-		return nil, errors.New(api.JWTSourceName + ": iss claim must be a non-empty string")
+		return nil, fmt.Errorf("%w: %s: iss claim must be a non-empty string", ErrInvalidJWT, api.JWTSourceName)
 	}
 
 	var subjectKeys []string
@@ -162,10 +173,10 @@ func resolveSubjects(mappings []api.RoleMapping, claims map[string]any) ([]strin
 		}
 	}
 	if !matchedIssuer {
-		return nil, errors.New(api.JWTSourceName + ": no role mapping matches iss claim")
+		return nil, fmt.Errorf("%w: %s: no role mapping matches iss claim", ErrUnknownIssuer, api.JWTSourceName)
 	}
 	if len(subjectKeys) == 0 {
-		return nil, errors.New(api.JWTSourceName + ": no usable subjects")
+		return nil, fmt.Errorf("%w: %s: no usable subjects", ErrNoSubjects, api.JWTSourceName)
 	}
 	return subjectKeys, nil
 }

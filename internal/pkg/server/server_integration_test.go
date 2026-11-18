@@ -73,6 +73,7 @@ type checkScenario struct {
 	issuer         string
 	path           string
 	noHTTP         bool
+	invalidInputs  bool
 }
 
 func TestIntegrationChecksMetricsProbesAndOTLP(t *testing.T) {
@@ -283,21 +284,21 @@ func integrationCheckScenarios() []checkScenario {
 			change: func(_ *testing.T, request *authv3.CheckRequest) {
 				setIntegrationAttribute(request, "tenant_id", nil)
 			},
-			reason: "invalid_context",
+			reason: "invalid_tenant", invalidInputs: true,
 		},
 		{
 			name: "missing JWT",
 			change: func(_ *testing.T, request *authv3.CheckRequest) {
 				delete(request.Attributes.MetadataContext.FilterMetadata, "envoy.filters.http.jwt_authn")
 			},
-			reason: "invalid_context", role: metricsReadRole,
+			reason: "invalid_jwt", role: metricsReadRole, invalidInputs: true,
 		},
 		{
 			name: "malformed JWT",
 			change: func(t *testing.T, request *authv3.CheckRequest) {
 				setIntegrationJWT(t, request, "not-json-secret")
 			},
-			reason: "invalid_context", role: metricsReadRole,
+			reason: "invalid_jwt", role: metricsReadRole, invalidInputs: true,
 		},
 		{
 			name: "unknown JWT issuer",
@@ -306,7 +307,7 @@ func integrationCheckScenarios() []checkScenario {
 					"iss": "https://unknown.example.test/", "organization_id": "org/acme",
 				})
 			},
-			reason: "invalid_context", role: metricsReadRole,
+			reason: "unknown_issuer", role: metricsReadRole, invalidInputs: true,
 		},
 		{
 			name: "no usable subject",
@@ -316,14 +317,14 @@ func integrationCheckScenarios() []checkScenario {
 					"email": "reader@example.test", "email_verified": false,
 				})
 			},
-			reason: "invalid_context", role: metricsReadRole,
+			reason: "no_subjects", role: metricsReadRole, invalidInputs: true,
 		},
 		{
 			name: "missing role",
 			change: func(_ *testing.T, request *authv3.CheckRequest) {
 				setIntegrationAttribute(request, "role", nil)
 			},
-			reason: "invalid_context",
+			reason: "invalid_role", invalidInputs: true,
 		},
 	}
 }
@@ -533,7 +534,7 @@ func assertCheckResponse(t *testing.T, response *authv3.CheckResponse, scenario 
 	}
 
 	body := "Access denied"
-	if scenario.reason == "invalid_context" {
+	if scenario.invalidInputs {
 		body = "Invalid authorization context"
 	}
 	denied := response.GetDeniedResponse()
@@ -646,7 +647,7 @@ func assertExportedCheck(t *testing.T, span *tracev1.Span, scenario checkScenari
 			}
 		}
 	}
-	if scenario.reason == "invalid_context" {
+	if scenario.invalidInputs {
 		if span.GetStatus().GetCode() != tracev1.Status_STATUS_CODE_ERROR ||
 			span.GetStatus().GetMessage() != "input resolution failed" ||
 			len(span.GetEvents()) == 0 {

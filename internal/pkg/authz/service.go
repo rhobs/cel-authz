@@ -42,20 +42,51 @@ func NewService(config api.API, enforcer policyEnforcer, tracer trace.Tracer, me
 	return &Service{config: config, enforcer: enforcer, tracer: tracer, metrics: metrics, logger: slog.Default()}
 }
 
+type decision string
+
+func (d decision) String() string {
+	return string(d)
+}
+
+type reason string
+
+func (r reason) String() string {
+	return string(r)
+}
+
+const (
+	decisionDeny    decision = "deny"
+	decisionAllow   decision = "allow"
+	defaultDecision          = decisionDeny
+
+	// Input failure reasons come from resolver sentinel errors.
+	reasonInvalidRequest    reason = "invalid_request"
+	reasonInvalidAttributes reason = "invalid_attributes"
+	reasonInvalidTenant     reason = "invalid_tenant"
+	reasonInvalidRole       reason = "invalid_role"
+	reasonInvalidJWT        reason = "invalid_jwt"
+	reasonUnknownIssuer     reason = "unknown_issuer"
+	reasonNoSubjects        reason = "no_subjects"
+
+	reasonEvaluationError reason = "evaluation_error"
+	reasonMatchedGrant    reason = "matched_grant"
+	reasonNoGrant         reason = "no_grant"
+)
+
 func (s *Service) Check(ctx context.Context, request *authv3.CheckRequest) (*authv3.CheckResponse, error) {
 	started := time.Now()
 	ctx = extractEnvoyTraceContext(ctx)
 	ctx, span := s.tracer.Start(ctx, "ext_authz.Check", trace.WithSpanKind(trace.SpanKindServer))
-	decision, reason := "deny", "invalid_context"
+	checkDecision, checkReason := defaultDecision, reasonEvaluationError
 	var inputs ResolvedInputs
 	var logError error
 	defer func() {
 		span.SetAttributes(
-			attribute.String("ext_authz.decision", decision),
-			attribute.String("ext_authz.reason", reason),
+			attribute.String("ext_authz.decision", checkDecision.String()),
+			attribute.String("ext_authz.reason", checkReason.String()),
 		)
-		s.metrics.ObserveCheck(decision, time.Since(started))
-		s.logCheck(ctx, span.SpanContext(), inputs, decision, reason, logError)
+		s.metrics.ObserveCheck(checkDecision.String(), time.Since(started))
+		s.logCheck(ctx, span.SpanContext(), inputs, checkDecision, checkReason, logError)
 		span.End()
 	}()
 	recordRequestTrace(span, request)
@@ -63,6 +94,7 @@ func (s *Service) Check(ctx context.Context, request *authv3.CheckRequest) (*aut
 	inputs, issuer, err := resolveInputsForCheck(s.config, request)
 	recordCheckInputs(span, inputs, issuer)
 	if err != nil {
+		checkReason = inputErrorReason(err)
 		logError = err
 		recordCheckError(span, err, "input resolution failed")
 		return deniedResponse("Invalid authorization context"), nil
@@ -70,22 +102,46 @@ func (s *Service) Check(ctx context.Context, request *authv3.CheckRequest) (*aut
 	for _, subject := range inputs.SubjectKeys {
 		allowed, enforceErr := s.enforcer.Enforce(subject, inputs.Tenant, inputs.RoleKey)
 		if enforceErr != nil {
-			reason = "evaluation_error"
+			checkReason = reasonEvaluationError
 			// Enforcer errors can contain subject values.
 			logError = errors.New("policy evaluation failed")
 			span.SetAttributes(attribute.String("ext_authz.error_subject", subject))
 			recordCheckError(span, enforceErr, "policy evaluation failed")
 			return deniedResponse("Access denied"), nil
 		}
+
+		// return on first allowed grant
 		if allowed {
-			decision, reason = "allow", "matched_grant"
+			checkDecision = decisionAllow
+			checkReason = reasonMatchedGrant
 			span.SetAttributes(attribute.String("ext_authz.matched_subject", subject))
 			return allowedResponse(), nil
 		}
 	}
 
-	reason = "no_grant"
+	checkReason = reasonNoGrant
 	return deniedResponse("Access denied"), nil
+}
+
+func inputErrorReason(err error) reason {
+	switch {
+	case errors.Is(err, ErrInvalidRequest):
+		return reasonInvalidRequest
+	case errors.Is(err, ErrInvalidAttributes):
+		return reasonInvalidAttributes
+	case errors.Is(err, ErrInvalidTenant):
+		return reasonInvalidTenant
+	case errors.Is(err, ErrInvalidRole):
+		return reasonInvalidRole
+	case errors.Is(err, ErrInvalidJWT):
+		return reasonInvalidJWT
+	case errors.Is(err, ErrUnknownIssuer):
+		return reasonUnknownIssuer
+	case errors.Is(err, ErrNoSubjects):
+		return reasonNoSubjects
+	default:
+		return reasonEvaluationError
+	}
 }
 
 func recordCheckError(span trace.Span, err error, description string) {

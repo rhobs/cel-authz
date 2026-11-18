@@ -8,18 +8,18 @@ import (
 )
 
 func (s *Service) logCheck(ctx context.Context, span trace.SpanContext, inputs ResolvedInputs,
-	decision, reason string, err error,
+	checkDecision decision, checkReason reason, err error,
 ) {
 	level := slog.LevelDebug
-	if reason == "evaluation_error" {
+	if checkReason == reasonEvaluationError {
 		level = slog.LevelError
 	}
 	if !s.logger.Enabled(ctx, level) {
 		return
 	}
 	attrs := []slog.Attr{
-		slog.String("decision", decision),
-		slog.String("reason", reason),
+		slog.String("decision", checkDecision.String()),
+		slog.String("reason", checkReason.String()),
 		slog.Int("subject_count", len(inputs.SubjectKeys)),
 	}
 	if span.IsValid() {

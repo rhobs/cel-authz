@@ -1,6 +1,7 @@
 package authz
 
 import (
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -86,15 +87,16 @@ func TestResolveInputsRejectsInvalidAttributes(t *testing.T) {
 		name       string
 		attributes any
 		want       string
+		wantErr    error
 	}{
-		{name: "missing attributes object", attributes: nil, want: "attributes: no non-empty source"},
-		{name: "attributes must be an object", attributes: "role=telemetry:read", want: "attributes: value must be an object"},
-		{name: "missing tenant", attributes: map[string]any{"role": "telemetry:read"}, want: "attributes.tenant: value is required"},
-		{name: "missing role", attributes: map[string]any{"tenant_id": "prod"}, want: "attributes.role: value is required"},
-		{name: "role must be a string", attributes: map[string]any{"tenant_id": "prod", "role": 3}, want: "attributes.role: value must be a string"},
-		{name: "tenant must be a string", attributes: map[string]any{"tenant_id": true, "role": "telemetry:read"}, want: "attributes.tenant: value must be a string"},
-		{name: "role rejects whitespace", attributes: map[string]any{"tenant_id": "prod", "role": " telemetry:read"}, want: "attributes.role: value must not have surrounding whitespace"},
-		{name: "tenant rejects whitespace", attributes: map[string]any{"tenant_id": " prod", "role": "telemetry:read"}, want: "attributes.tenant: value must not have surrounding whitespace"},
+		{name: "missing attributes object", attributes: nil, want: "attributes: no non-empty source", wantErr: ErrInvalidAttributes},
+		{name: "attributes must be an object", attributes: "role=telemetry:read", want: "attributes: value must be an object", wantErr: ErrInvalidAttributes},
+		{name: "missing tenant", attributes: map[string]any{"role": "telemetry:read"}, want: "attributes.tenant: value is required", wantErr: ErrInvalidTenant},
+		{name: "missing role", attributes: map[string]any{"tenant_id": "prod"}, want: "attributes.role: value is required", wantErr: ErrInvalidRole},
+		{name: "role must be a string", attributes: map[string]any{"tenant_id": "prod", "role": 3}, want: "attributes.role: value must be a string", wantErr: ErrInvalidRole},
+		{name: "tenant must be a string", attributes: map[string]any{"tenant_id": true, "role": "telemetry:read"}, want: "attributes.tenant: value must be a string", wantErr: ErrInvalidTenant},
+		{name: "role rejects whitespace", attributes: map[string]any{"tenant_id": "prod", "role": " telemetry:read"}, want: "attributes.role: value must not have surrounding whitespace", wantErr: ErrInvalidRole},
+		{name: "tenant rejects whitespace", attributes: map[string]any{"tenant_id": " prod", "role": "telemetry:read"}, want: "attributes.tenant: value must not have surrounding whitespace", wantErr: ErrInvalidTenant},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -106,8 +108,8 @@ func TestResolveInputsRejectsInvalidAttributes(t *testing.T) {
 					"attributes": test.attributes,
 				})
 			}
-			if _, err := ResolveInputs(loadInputsConfig(t), request); err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Errorf("ResolveInputs() error = %v, want %q", err, test.want)
+			if _, err := ResolveInputs(loadInputsConfig(t), request); !errors.Is(err, test.wantErr) || !strings.Contains(err.Error(), test.want) {
+				t.Errorf("ResolveInputs() error = %v, want %v with detail %q", err, test.wantErr, test.want)
 			}
 		})
 	}
@@ -136,14 +138,16 @@ func TestResolveInputsRejectsInvalidJWTMetadata(t *testing.T) {
 		name    string
 		payload any
 		want    string
+		wantErr error
 	}{
-		{name: "missing", payload: nil, want: "jwt: no non-empty source"},
-		{name: "malformed JSON", payload: "not-json-secret", want: "jwt: payload must be a JSON object"},
-		{name: "JSON array", payload: `[]`, want: "jwt: payload must be a JSON object"},
-		{name: "empty object", payload: "{}", want: "jwt: payload must be a non-empty object"},
-		{name: "wrong type", payload: true, want: "jwt: payload must be an object or JSON object string"},
-		{name: "missing issuer", payload: map[string]any{"organization_id": "org/acme"}, want: "jwt: iss claim must be a non-empty string"},
-		{name: "unknown issuer", payload: map[string]any{"iss": "https://unknown.example.test/", "organization_id": "org/acme"}, want: "jwt: no role mapping matches iss claim"},
+		{name: "missing", payload: nil, want: "jwt: no non-empty source", wantErr: ErrInvalidJWT},
+		{name: "malformed JSON", payload: "not-json-secret", want: "jwt: payload must be a JSON object", wantErr: ErrInvalidJWT},
+		{name: "JSON array", payload: `[]`, want: "jwt: payload must be a JSON object", wantErr: ErrInvalidJWT},
+		{name: "empty object", payload: "{}", want: "jwt: payload must be a non-empty object", wantErr: ErrInvalidJWT},
+		{name: "wrong type", payload: true, want: "jwt: payload must be an object or JSON object string", wantErr: ErrInvalidJWT},
+		{name: "missing issuer", payload: map[string]any{"organization_id": "org/acme"}, want: "jwt: iss claim must be a non-empty string", wantErr: ErrInvalidJWT},
+		{name: "unknown issuer", payload: map[string]any{"iss": "https://unknown.example.test/", "organization_id": "org/acme"}, want: "jwt: no role mapping matches iss claim", wantErr: ErrUnknownIssuer},
+		{name: "no subjects", payload: map[string]any{"iss": "https://idp.example.test/"}, want: "jwt: no usable subjects", wantErr: ErrNoSubjects},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -154,15 +158,15 @@ func TestResolveInputsRejectsInvalidJWTMetadata(t *testing.T) {
 				setInputJWT(t, request, test.payload)
 			}
 			_, err := ResolveInputs(loadInputsConfig(t), request)
-			if err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("ResolveInputs() error = %v, want %q", err, test.want)
+			if !errors.Is(err, test.wantErr) || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("ResolveInputs() error = %v, want %v with detail %q", err, test.wantErr, test.want)
 			}
 			if strings.Contains(err.Error(), "not-json-secret") {
 				t.Errorf("error includes JWT payload: %v", err)
 			}
 		})
 	}
-	if _, err := ResolveInputs(loadInputsConfig(t), nil); err == nil || !strings.Contains(err.Error(), "check request is nil") {
+	if _, err := ResolveInputs(loadInputsConfig(t), nil); !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), "check request is nil") {
 		t.Errorf("ResolveInputs(nil) error = %v, want nil request error", err)
 	}
 }

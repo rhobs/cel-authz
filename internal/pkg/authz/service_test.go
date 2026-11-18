@@ -174,7 +174,7 @@ func TestCheckDeniesInvalidInputsAndMissingGrants(t *testing.T) {
 				setInputAttributes(t, request, map[string]any{"role": "telemetry:read"})
 				return request
 			},
-			body: "Invalid authorization context", reason: "invalid_context", wantError: "attributes.tenant: value is required",
+			body: "Invalid authorization context", reason: "invalid_tenant", wantError: "attributes.tenant: value is required",
 		},
 		{
 			name: "missing JWT",
@@ -183,7 +183,7 @@ func TestCheckDeniesInvalidInputsAndMissingGrants(t *testing.T) {
 				delete(request.Attributes.MetadataContext.FilterMetadata, "envoy.filters.http.jwt_authn")
 				return request
 			},
-			body: "Invalid authorization context", reason: "invalid_context", wantError: "jwt: no non-empty source",
+			body: "Invalid authorization context", reason: "invalid_jwt", wantError: "jwt: no non-empty source",
 		},
 		{
 			name: "no usable subject",
@@ -194,7 +194,7 @@ func TestCheckDeniesInvalidInputsAndMissingGrants(t *testing.T) {
 				})
 				return request
 			},
-			body: "Invalid authorization context", reason: "invalid_context", wantError: "jwt: no usable subjects",
+			body: "Invalid authorization context", reason: "no_subjects", wantError: "jwt: no usable subjects",
 		},
 		{
 			name: "missing role",
@@ -203,13 +203,31 @@ func TestCheckDeniesInvalidInputsAndMissingGrants(t *testing.T) {
 				setInputAttributes(t, request, map[string]any{"tenant_id": "prod"})
 				return request
 			},
-			body: "Invalid authorization context", reason: "invalid_context", wantError: "attributes.role: value is required",
+			body: "Invalid authorization context", reason: "invalid_role", wantError: "attributes.role: value is required",
+		},
+		{
+			name: "missing attributes",
+			request: func() *authv3.CheckRequest {
+				request := newInputRequest()
+				delete(request.Attributes.MetadataContext.FilterMetadata, "authz.test")
+				return request
+			},
+			body: "Invalid authorization context", reason: "invalid_attributes", wantError: "attributes: no non-empty source",
+		},
+		{
+			name: "unknown issuer",
+			request: func() *authv3.CheckRequest {
+				request := newInputRequest()
+				setInputJWT(t, request, map[string]any{"iss": "https://unknown.example.test/", "organization_id": "org/acme"})
+				return request
+			},
+			body: "Invalid authorization context", reason: "unknown_issuer", wantError: "jwt: no role mapping matches iss claim",
 		},
 		{
 			name:      "nil request",
 			request:   func() *authv3.CheckRequest { return nil },
 			body:      "Invalid authorization context",
-			reason:    "invalid_context",
+			reason:    "invalid_request",
 			wantError: "check request is nil",
 		},
 	}
@@ -310,6 +328,29 @@ func TestNewServicePanicsWithoutEnforcer(t *testing.T) {
 
 type failingEnforcer struct {
 	calls int
+}
+
+func TestInputErrorReason(t *testing.T) {
+	for _, test := range []struct {
+		err  error
+		want string
+	}{
+		{err: ErrInvalidRequest, want: "invalid_request"},
+		{err: ErrInvalidAttributes, want: "invalid_attributes"},
+		{err: ErrInvalidTenant, want: "invalid_tenant"},
+		{err: ErrInvalidRole, want: "invalid_role"},
+		{err: ErrInvalidJWT, want: "invalid_jwt"},
+		{err: ErrUnknownIssuer, want: "unknown_issuer"},
+		{err: ErrNoSubjects, want: "no_subjects"},
+		{err: errors.New(ErrInvalidJWT.Error()), want: "evaluation_error"},
+	} {
+		t.Run(test.want+"/"+test.err.Error(), func(t *testing.T) {
+			wrapped := fmt.Errorf("resolver: %w", fmt.Errorf("metadata: %w", test.err))
+			if got := inputErrorReason(wrapped).String(); got != test.want {
+				t.Errorf("input error reason = %q, want %q", got, test.want)
+			}
+		})
+	}
 }
 
 func (e *failingEnforcer) Enforce(...any) (bool, error) {
