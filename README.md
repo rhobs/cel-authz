@@ -190,6 +190,8 @@ the Casbin golden files in `internal/pkg/casbin/testdata`.
 
 Run `make test-race` to check for data races. The tests include concurrent
 authorization checks with a shared policy enforcer and metrics registry.
+CI runs the race checks, lint, and build. A separate CI job installs
+Envoy 1.39.4 and runs the Envoy integration tests.
 
 Run `make bench` to measure check time and memory allocations. The
 benchmarks use 10 or 1,000 grants and one or ten subjects. They check

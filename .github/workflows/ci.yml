@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   checks:
     runs-on: ubuntu-latest
@@ -14,6 +17,26 @@ jobs:
           go-version-file: go.mod
           cache: true
       - run: make lint
-      - run: make test-unit
-      - run: make test-integration
+      - run: make test-race
       - run: make build
+
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install Envoy
+        env:
+          ENVOY_VERSION: 1.39.4
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "v${ENVOY_VERSION}" --repo envoyproxy/envoy \
+            --pattern "envoy-${ENVOY_VERSION}-linux-x86_64" \
+            --output "${RUNNER_TEMP}/envoy"
+          chmod +x "${RUNNER_TEMP}/envoy"
+          printf '%s\n' "${RUNNER_TEMP}" >> "${GITHUB_PATH}"
+          "${RUNNER_TEMP}/envoy" --version
+      - run: make test-integration
