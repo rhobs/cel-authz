@@ -26,6 +26,9 @@ request:
 Enforce(SubjectKey(subject), tenant, RoleKey(requiredRole))
 ```
 
+The Casbin model is embedded from `internal/pkg/casbin/model.conf`
+at build time. Rebuild the service after you change this file.
+
 `internal/pkg/authz.ResolveInputs` reads JWT claims and authorization
 attributes from filter metadata in a `CheckRequest`. It maps JWT claims
 to subjects and reads the tenant and role from the attributes object.

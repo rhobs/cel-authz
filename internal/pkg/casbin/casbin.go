@@ -2,6 +2,7 @@ package casbin
 
 import (
 	"bytes"
+	_ "embed"
 	"encoding/csv"
 	"fmt"
 	"maps"
@@ -11,21 +12,8 @@ import (
 	"rhobs-authz-new/pkg/api"
 )
 
-const casbinModel = `[request_definition]
-r = sub, tenant, role
-
-[policy_definition]
-p = role
-
-[role_definition]
-g = _, _, _
-
-[policy_effect]
-e = some(where (p_eft == allow))
-
-[matchers]
-m = r.role == p.role && g(r.sub, p.role, r.tenant)
-`
+//go:embed model.conf
+var casbinModel string
 
 type casbinRule [4]string
 
@@ -35,9 +23,8 @@ func SubjectKey(s api.SubjectRef) string {
 	return "subject/" + url.PathEscape(s.Kind) + "/" + url.PathEscape(s.Namespace) + "/" + url.PathEscape(s.ID)
 }
 
-// Compile converts groups and tenant grants into a Casbin model and CSV
-// policy. Role names come from grants. Use SubjectKey for each extracted
-// subject passed as r.sub.
+// Compile returns the embedded model and CSV policy from groups and tenant
+// grants. Use SubjectKey for each extracted subject passed as r.sub.
 func Compile(config api.API) (modelConf, policyCSV []byte, err error) {
 	roles := make(map[string]struct{})
 
