@@ -32,13 +32,10 @@ func recordRequestTrace(span trace.Span, request *authv3.CheckRequest) {
 	if method := httpRequest.GetMethod(); method != "" {
 		span.SetAttributes(attribute.String("http.request.method", method))
 	}
-	path, _, _ := strings.Cut(httpRequest.GetPath(), "?")
-	if path != "" {
-		span.SetAttributes(attribute.String("url.path", path))
-	}
 }
 
-func recordCheckInputs(span trace.Span, inputs ResolvedInputs, issuer string) {
+func recordCheckInputs(span trace.Span, inputs ResolvedInputs, issuer string, includeSubjects bool) {
+	span.SetAttributes(attribute.Int("ext_authz.subject_count", len(inputs.SubjectKeys)))
 	if inputs.Tenant != "" {
 		span.SetAttributes(attribute.String("ext_authz.tenant", inputs.Tenant))
 	}
@@ -48,7 +45,7 @@ func recordCheckInputs(span trace.Span, inputs ResolvedInputs, issuer string) {
 	if issuer != "" {
 		span.SetAttributes(attribute.String("ext_authz.jwt.issuer", issuer))
 	}
-	if len(inputs.SubjectKeys) > 0 {
+	if includeSubjects && len(inputs.SubjectKeys) > 0 {
 		span.SetAttributes(attribute.StringSlice("ext_authz.subject_keys", inputs.SubjectKeys))
 	}
 }

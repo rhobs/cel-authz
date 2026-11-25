@@ -52,6 +52,7 @@ func ParseFlags(args []string) (Config, error) {
 	flags.BoolVar(&config.Trace.Insecure, "otlp-insecure", false, "use plaintext for the OTLP connection")
 	flags.DurationVar(&config.Trace.Timeout, "otlp-timeout", 5*time.Second, "OTLP export timeout")
 	flags.Float64Var(&config.Trace.SampleRatio, "trace-sample-ratio", 1, "root trace sample ratio (0 to 1)")
+	flags.BoolVar(&config.Trace.IncludeSubjects, "trace-include-subjects", false, "include subject identifiers in authorization spans")
 	if err := flags.Parse(args); err != nil {
 		return Config{}, err
 	}
@@ -166,9 +167,9 @@ func serve(ctx context.Context, grpcListener, httpListener net.Listener, traceCo
 		return err
 	}
 	slog.DebugContext(ctx, "tracing configured", "service", traceConfig.ServiceName,
-		"sample_ratio", traceConfig.SampleRatio)
+		"sample_ratio", traceConfig.SampleRatio, "include_subjects", traceConfig.IncludeSubjects)
 
-	application := newApp(provider, observability.NewMetrics(), authorization)
+	application := newApp(provider, observability.NewMetrics(), authorization, traceConfig.IncludeSubjects)
 	serveErr := application.serve(ctx, grpcListener, httpListener)
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
@@ -181,10 +182,10 @@ func serve(ctx context.Context, grpcListener, httpListener net.Listener, traceCo
 	return serveErr
 }
 
-func newApp(provider trace.TracerProvider, metrics *observability.Metrics, authorization authorizationConfig) *app {
+func newApp(provider trace.TracerProvider, metrics *observability.Metrics, authorization authorizationConfig, traceIncludeSubjects bool) *app {
 	application := &app{grpcServer: grpc.NewServer()}
 	authv3.RegisterAuthorizationServer(application.grpcServer,
-		authz.NewService(authorization.api, authorization.enforcer, provider.Tracer("rhobs-ext-authz/authz"), metrics),
+		authz.NewService(authorization.api, authorization.enforcer, provider.Tracer("rhobs-ext-authz/authz"), metrics, traceIncludeSubjects),
 	)
 
 	mux := http.NewServeMux()

@@ -15,14 +15,15 @@ import (
 
 func TestCheckLogging(t *testing.T) {
 	for _, test := range []struct {
-		name       string
-		minimum    slog.Level
-		deny       bool
-		invalid    bool
-		fail       bool
-		unsampled  bool
-		wantLevel  string
-		wantReason string
+		name            string
+		minimum         slog.Level
+		deny            bool
+		invalid         bool
+		fail            bool
+		unsampled       bool
+		includeSubjects bool
+		wantLevel       string
+		wantReason      string
 	}{
 		{name: "allow is quiet at info", minimum: slog.LevelInfo},
 		{name: "denial is quiet at info", minimum: slog.LevelInfo, deny: true},
@@ -31,6 +32,7 @@ func TestCheckLogging(t *testing.T) {
 		{name: "denial at debug", minimum: slog.LevelDebug, deny: true, wantLevel: "DEBUG", wantReason: "no_grant"},
 		{name: "invalid input at debug", minimum: slog.LevelDebug, invalid: true, wantLevel: "DEBUG", wantReason: "invalid_request"},
 		{name: "evaluation failure at info", minimum: slog.LevelInfo, fail: true, wantLevel: "ERROR", wantReason: "evaluation_error"},
+		{name: "subject tracing keeps logs private", minimum: slog.LevelDebug, fail: true, includeSubjects: true, wantLevel: "ERROR", wantReason: "evaluation_error"},
 		{name: "unsampled denial", minimum: slog.LevelDebug, deny: true, unsampled: true, wantLevel: "DEBUG", wantReason: "no_grant"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -39,7 +41,7 @@ func TestCheckLogging(t *testing.T) {
 			if test.fail {
 				enforcer = sensitiveErrorEnforcer{}
 			}
-			service, exporter, _ := newTracedService(t, config, enforcer)
+			service, exporter, _ := newTracedService(t, config, enforcer, test.includeSubjects)
 			var output bytes.Buffer
 			service.logger = slog.New(slog.NewJSONHandler(&output, &slog.HandlerOptions{Level: test.minimum}))
 			request := newInputRequest()

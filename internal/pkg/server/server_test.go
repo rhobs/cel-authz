@@ -33,6 +33,9 @@ func TestParseFlags(t *testing.T) {
 	if defaults.MaxHierarchyLevel != 10 {
 		t.Fatalf("default max hierarchy level = %d, want 10", defaults.MaxHierarchyLevel)
 	}
+	if defaults.Trace.IncludeSubjects {
+		t.Fatal("trace subjects must be disabled by default")
+	}
 
 	config, err := ParseFlags([]string{
 		"-api-config=overridden.yaml",
@@ -44,6 +47,7 @@ func TestParseFlags(t *testing.T) {
 		"-otlp-insecure",
 		"-otlp-timeout=2s",
 		"-trace-sample-ratio=0.25",
+		"-trace-include-subjects",
 	})
 	if err != nil {
 		t.Fatalf("ParseFlags(overrides) error = %v", err)
@@ -53,6 +57,9 @@ func TestParseFlags(t *testing.T) {
 	}
 	if config.MaxHierarchyLevel != 20 {
 		t.Fatalf("override max hierarchy level = %d, want 20", config.MaxHierarchyLevel)
+	}
+	if !config.Trace.IncludeSubjects {
+		t.Fatal("trace-include-subjects did not enable subject identifiers")
 	}
 }
 
@@ -251,7 +258,7 @@ func TestProbeResponses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare authorization: %v", err)
 	}
-	application := newApp(noop.NewTracerProvider(), observability.NewMetrics(), authorization)
+	application := newApp(noop.NewTracerProvider(), observability.NewMetrics(), authorization, false)
 	probe := func(path string) int {
 		recorder := httptest.NewRecorder()
 		application.httpServer.Handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))

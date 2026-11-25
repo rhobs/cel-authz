@@ -72,14 +72,22 @@ type checkScenario struct {
 	subjectKeys    []string
 	tenant         string
 	issuer         string
-	path           string
 	noHTTP         bool
 	invalidInputs  bool
 	noTenant       bool
 }
 
 func TestIntegrationChecksMetricsProbesAndOTLP(t *testing.T) {
+	for _, includeSubjects := range []bool{false, true} {
+		t.Run(fmt.Sprintf("include_subjects=%t", includeSubjects), func(t *testing.T) {
+			testIntegrationChecksMetricsProbesAndOTLP(t, includeSubjects)
+		})
+	}
+}
+
+func testIntegrationChecksMetricsProbesAndOTLP(t *testing.T, includeSubjects bool) {
 	collector, traceConfig := startTraceCollector(t)
+	traceConfig.IncludeSubjects = includeSubjects
 	server := startIntegrationServer(t, traceConfig)
 
 	if status, _ := getHTTP(t, server.httpClient, server.adminURL+"/livez"); status != http.StatusOK {
@@ -165,7 +173,7 @@ func TestIntegrationChecksMetricsProbesAndOTLP(t *testing.T) {
 			continue
 		}
 		t.Run(scenario.name+" trace", func(t *testing.T) {
-			assertExportedCheck(t, span, scenario, traceID)
+			assertExportedCheck(t, span, scenario, traceID, includeSubjects)
 		})
 	}
 }
@@ -347,7 +355,6 @@ func integrationCheckScenarios() []checkScenario {
 			},
 			allowed: true, reason: "matched_grant", role: metricsWriteRole,
 			matchedSubject: organizationSubject, tenant: "sandbox",
-			path: "/api/v1/metrics/query",
 		},
 		{
 			name: "direct role attribute without HTTP request",
@@ -698,7 +705,7 @@ func exportedAttributes(attributes []*commonv1.KeyValue) map[string]*commonv1.An
 	return byKey
 }
 
-func assertExportedCheck(t *testing.T, span *tracev1.Span, scenario checkScenario, traceID string) {
+func assertExportedCheck(t *testing.T, span *tracev1.Span, scenario checkScenario, traceID string, includeSubjects bool) {
 	t.Helper()
 	if got := hex.EncodeToString(span.GetTraceId()); got != traceID {
 		t.Errorf("span trace ID = %q, want %q", got, traceID)
@@ -724,14 +731,34 @@ func assertExportedCheck(t *testing.T, span *tracev1.Span, scenario checkScenari
 		}
 	}
 	for key, want := range map[string]string{
-		"ext_authz.role":            scenario.role,
-		"ext_authz.tenant":          scenario.tenant,
-		"ext_authz.jwt.issuer":      scenario.issuer,
-		"ext_authz.matched_subject": scenario.matchedSubject,
-		"url.path":                  scenario.path,
+		"ext_authz.role":       scenario.role,
+		"ext_authz.tenant":     scenario.tenant,
+		"ext_authz.jwt.issuer": scenario.issuer,
 	} {
 		if want != "" && attributes[key].GetStringValue() != want {
 			t.Errorf("span %s = %q, want %q", key, attributes[key].GetStringValue(), want)
+		}
+	}
+	if _, exists := attributes["ext_authz.subject_count"]; !exists {
+		t.Error("span is missing the subject count")
+	}
+	if _, exists := attributes["url.path"]; exists {
+		t.Error("authorization span contains a raw request path")
+	}
+	if includeSubjects {
+		if want := scenario.matchedSubject; want != "" && attributes["ext_authz.matched_subject"].GetStringValue() != want {
+			t.Errorf("matched subject = %q, want %q", attributes["ext_authz.matched_subject"].GetStringValue(), want)
+		}
+	} else {
+		for _, key := range []string{"ext_authz.subject_keys", "ext_authz.matched_subject", "ext_authz.error_subject"} {
+			if _, exists := attributes[key]; exists {
+				t.Errorf("default span contains %s", key)
+			}
+		}
+		for _, identifier := range []string{"subject/", "org/acme", "org%2Facme", "reader@example.test", "direct-user"} {
+			if strings.Contains(fmt.Sprint(span), identifier) {
+				t.Errorf("default span contains subject identifier %q", identifier)
+			}
 		}
 	}
 	if !scenario.allowed {
@@ -739,7 +766,7 @@ func assertExportedCheck(t *testing.T, span *tracev1.Span, scenario checkScenari
 			t.Error("denied span has a matched subject")
 		}
 	}
-	if scenario.subjectKeys != nil {
+	if includeSubjects && scenario.subjectKeys != nil {
 		var subjects []string
 		for _, value := range attributes["ext_authz.subject_keys"].GetArrayValue().GetValues() {
 			subjects = append(subjects, value.GetStringValue())

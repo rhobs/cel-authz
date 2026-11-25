@@ -55,6 +55,7 @@ type envoyTestSpan struct {
 
 func TestEnvoyAuthorizationAndTracing(t *testing.T) {
 	collector, traceConfig := startTraceCollector(t)
+	traceConfig.SampleRatio = 0
 	server := startIntegrationServer(t, traceConfig)
 	var upstreamRequests atomic.Int64
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -396,6 +397,15 @@ func assertEnvoyTrace(t *testing.T, spans []envoyTestSpan, scenario envoyTraceSc
 		t.Fatalf("received %d authorization spans, want one", len(checks))
 	}
 	check := checks[0]
+	attributes := exportedAttributes(check.GetAttributes())
+	for _, key := range []string{"url.path", "ext_authz.subject_keys", "ext_authz.matched_subject", "ext_authz.error_subject"} {
+		if _, exists := attributes[key]; exists {
+			t.Errorf("default authorization span contains %s", key)
+		}
+	}
+	if got := attributes["ext_authz.subject_count"].GetIntValue(); got != 1 {
+		t.Errorf("authorization subject count = %d, want 1", got)
+	}
 	if check.GetKind() != tracev1.Span_SPAN_KIND_SERVER || check.GetTraceState() != "test=envoy" {
 		t.Errorf("authorization span kind = %v, tracestate = %q", check.GetKind(), check.GetTraceState())
 	}

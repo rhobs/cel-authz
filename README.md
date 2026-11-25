@@ -75,8 +75,8 @@ Envoy to send HTTP 403 with `Access denied` in the body.
 
 Missing or invalid inputs also cause an HTTP 403 response. The body says
 `Invalid authorization context`. If the policy engine cannot evaluate
-a check, Envoy sends HTTP 403 with `Access denied`. The trace
-records the specific error.
+a check, Envoy sends HTTP 403 with `Access denied`. Traces record input
+failure details and use a generic message for policy evaluation errors.
 
 ## Run
 
@@ -125,6 +125,7 @@ Use these flags to change the server settings:
 | `-otlp-insecure` | `false` | Use plaintext OTLP |
 | `-otlp-timeout` | `5s` | OTLP export timeout |
 | `-trace-sample-ratio` | `1` | Root trace sample ratio (0 to 1) |
+| `-trace-include-subjects` | `false` | Include subject IDs in spans |
 
 ## Logging
 
@@ -152,6 +153,20 @@ Enable tracing in Envoy's HTTP connection manager and use its
 OpenTelemetry tracer. Envoy sends W3C trace context in the `ext_authz`
 gRPC metadata. The service sends spans to an OTLP gRPC collector.
 
+Authorization spans include the decision, failure reason, tenant,
+required role, JWT issuer, HTTP method, and `ext_authz.subject_count`.
+They omit subject IDs by default. Set `-trace-include-subjects` to include
+`ext_authz.subject_keys`, `ext_authz.matched_subject` for an allowed check,
+and `ext_authz.error_subject` for a policy evaluation error. These fields
+can contain user IDs and email addresses. Enable them only when access
+to trace storage and its retention policy permit this data.
+
+Authorization spans omit request paths, query strings, request headers,
+and raw JWT payloads with either setting. Policy evaluation errors use
+the message `policy evaluation failed` with either setting. The flag
+applies only to authorization spans. Configure Envoy's trace fields
+separately.
+
 To use a local collector without TLS, run:
 
 ```sh
@@ -160,8 +175,10 @@ To use a local collector without TLS, run:
 ```
 
 The collector connection uses TLS unless you set `-otlp-insecure`.
-Use `-trace-sample-ratio` to control sampling for new traces. A missing
-collector does not affect authorization checks or readiness.
+The service follows Envoy's sampling decision when a parent trace is
+present. Use `-trace-sample-ratio` to control sampling only for traces
+without a parent. A value of 0 still permits spans for a sampled parent.
+A missing collector does not affect authorization checks or readiness.
 
 ## Envoy and Kubernetes
 

@@ -25,20 +25,21 @@ type policyEnforcer interface {
 // Service implements Envoy's v3 authorization API.
 type Service struct {
 	authv3.UnimplementedAuthorizationServer
-	config   api.API
-	enforcer policyEnforcer
-	tracer   trace.Tracer
-	metrics  *observability.Metrics
-	logger   *slog.Logger
+	config               api.API
+	enforcer             policyEnforcer
+	tracer               trace.Tracer
+	metrics              *observability.Metrics
+	logger               *slog.Logger
+	traceIncludeSubjects bool
 }
 
 // NewService creates a new Service with the given configuration, policy enforcer, tracer, and metrics.
-func NewService(config api.API, enforcer policyEnforcer, tracer trace.Tracer, metrics *observability.Metrics) *Service {
+func NewService(config api.API, enforcer policyEnforcer, tracer trace.Tracer, metrics *observability.Metrics, traceIncludeSubjects bool) *Service {
 	value := reflect.ValueOf(enforcer)
 	if !value.IsValid() || (value.Kind() == reflect.Pointer && value.IsNil()) {
 		panic("policy enforcer must not be nil")
 	}
-	return &Service{config: config, enforcer: enforcer, tracer: tracer, metrics: metrics, logger: slog.Default()}
+	return &Service{config: config, enforcer: enforcer, tracer: tracer, metrics: metrics, logger: slog.Default(), traceIncludeSubjects: traceIncludeSubjects}
 }
 
 type decision string
@@ -93,7 +94,7 @@ func (s *Service) Check(ctx context.Context, request *authv3.CheckRequest) (*aut
 	recordRequestTrace(span, request)
 
 	inputs, issuer, err := resolveInputsForCheck(s.config, request)
-	recordCheckInputs(span, inputs, issuer)
+	recordCheckInputs(span, inputs, issuer, s.traceIncludeSubjects)
 	if err != nil {
 		checkReason = inputErrorReason(err)
 		logError = err
@@ -106,8 +107,10 @@ func (s *Service) Check(ctx context.Context, request *authv3.CheckRequest) (*aut
 			checkReason = reasonEvaluationError
 			// Enforcer errors can contain subject values.
 			logError = errors.New("policy evaluation failed")
-			span.SetAttributes(attribute.String("ext_authz.error_subject", subject))
-			recordCheckError(span, enforceErr, "policy evaluation failed")
+			if s.traceIncludeSubjects {
+				span.SetAttributes(attribute.String("ext_authz.error_subject", subject))
+			}
+			recordCheckError(span, logError, "policy evaluation failed")
 			return deniedResponse("Access denied"), nil
 		}
 
@@ -115,7 +118,9 @@ func (s *Service) Check(ctx context.Context, request *authv3.CheckRequest) (*aut
 		if allowed {
 			checkDecision = decisionAllow
 			checkReason = reasonMatchedGrant
-			span.SetAttributes(attribute.String("ext_authz.matched_subject", subject))
+			if s.traceIncludeSubjects {
+				span.SetAttributes(attribute.String("ext_authz.matched_subject", subject))
+			}
 			return allowedResponse(), nil
 		}
 	}

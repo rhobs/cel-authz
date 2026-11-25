@@ -41,7 +41,7 @@ func BenchmarkCheck(b *testing.B) {
 						"iss": "https://idp.example.test/", "realm_access": map[string]any{"roles": roles},
 					})
 					service := NewService(config, compiledEnforcer(b, config),
-						noop.NewTracerProvider().Tracer("benchmark"), observability.NewMetrics())
+						noop.NewTracerProvider().Tracer("benchmark"), observability.NewMetrics(), false)
 					ctx := context.Background()
 					b.ReportAllocs()
 					for b.Loop() {

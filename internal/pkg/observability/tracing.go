@@ -17,11 +17,12 @@ import (
 )
 
 type TraceConfig struct {
-	ServiceName string
-	Endpoint    string
-	Insecure    bool
-	Timeout     time.Duration
-	SampleRatio float64
+	ServiceName     string
+	Endpoint        string
+	Insecure        bool
+	Timeout         time.Duration
+	SampleRatio     float64
+	IncludeSubjects bool
 }
 
 type TraceProvider struct {

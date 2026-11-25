@@ -29,7 +29,7 @@ import (
 
 func TestCheckAllowsAndRecordsTelemetry(t *testing.T) {
 	config := loadInputsConfig(t)
-	service, exporter, metrics := newTracedService(t, config, compiledEnforcer(t, config))
+	service, exporter, metrics := newTracedService(t, config, compiledEnforcer(t, config), false)
 	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
 		"traceparent", "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01",
 		"tracestate", "vendor=state",
@@ -71,10 +71,6 @@ func TestCheckAllowsAndRecordsTelemetry(t *testing.T) {
 		"ext_authz.role":       casbin.RoleKey("telemetry:read"),
 		"ext_authz.jwt.issuer": "https://idp.example.test/",
 		"http.request.method":  "GET",
-		"url.path":             "/api/v1/telemetry/42",
-		"ext_authz.matched_subject": casbin.SubjectKey(api.SubjectRef{
-			Source: "primary", Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme",
-		}),
 	}
 	if got, want := len(attrs), len(wantAttrs)+1; got != want {
 		t.Errorf("span has %d attributes, want %d: %v", got, want, attrs)
@@ -84,15 +80,13 @@ func TestCheckAllowsAndRecordsTelemetry(t *testing.T) {
 			t.Errorf("span attribute %q = %v, want %q", key, got, want)
 		}
 	}
-	if got := attrs["ext_authz.subject_keys"].AsStringSlice(); !slices.Equal(got, []string{casbin.SubjectKey(api.SubjectRef{
-		Source: "primary", Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme",
-	})}) {
-		t.Errorf("subject keys = %v, want organization subject", got)
+	if got := attrs["ext_authz.subject_count"].AsInt64(); got != 1 {
+		t.Errorf("subject count = %d, want 1", got)
 	}
 	if len(check.Events) != 0 {
 		t.Errorf("allow span has unexpected events: %v", check.Events)
 	}
-	for _, secret := range []string{"header-secret", "jwt-secret", "query-secret"} {
+	for _, secret := range []string{"header-secret", "jwt-secret", "query-secret", "org/acme", "org%2Facme", "/api/v1/telemetry/42"} {
 		if strings.Contains(fmt.Sprint(check), secret) {
 			t.Errorf("trace contains %q", secret)
 		}
@@ -114,7 +108,7 @@ func TestCheckAllowsAndRecordsTelemetry(t *testing.T) {
 
 func TestCheckUsesRoleAttribute(t *testing.T) {
 	config := loadInputsConfig(t)
-	service, exporter, _ := newTracedService(t, config, compiledEnforcer(t, config))
+	service, exporter, _ := newTracedService(t, config, compiledEnforcer(t, config), false)
 	request := newInputRequest()
 	response, err := service.Check(context.Background(), request)
 	if err != nil || response.GetOkResponse() == nil {
@@ -128,7 +122,7 @@ func TestCheckUsesRoleAttribute(t *testing.T) {
 
 func TestCheckAllowsLaterSubject(t *testing.T) {
 	config := loadInputsConfig(t)
-	service, exporter, metrics := newTracedService(t, config, compiledEnforcer(t, config))
+	service, exporter, metrics := newTracedService(t, config, compiledEnforcer(t, config), true)
 	request := newInputRequest()
 	setInputJWT(t, request, map[string]any{
 		"iss": "https://idp.example.test/", "email": "ungranted@example.test", "email_verified": true,
@@ -245,7 +239,7 @@ func TestCheckDeniesInvalidInputsAndMissingGrants(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			config := loadInputsConfig(t)
-			service, exporter, metrics := newTracedService(t, config, compiledEnforcer(t, config))
+			service, exporter, metrics := newTracedService(t, config, compiledEnforcer(t, config), false)
 			response, err := service.Check(context.Background(), test.request())
 			if err != nil {
 				t.Fatalf("Check() error = %v", err)
@@ -262,11 +256,11 @@ func TestCheckDeniesInvalidInputsAndMissingGrants(t *testing.T) {
 				if got := attrs["ext_authz.tenant"].AsString(); got != "other" {
 					t.Errorf("span tenant = %q, want other", got)
 				}
-				wantSubject := casbin.SubjectKey(api.SubjectRef{
-					Source: "primary", Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme",
-				})
-				if got := attrs["ext_authz.subject_keys"].AsStringSlice(); !slices.Equal(got, []string{wantSubject}) {
-					t.Errorf("subject keys = %v, want %q", got, wantSubject)
+				if got := attrs["ext_authz.subject_count"].AsInt64(); got != 1 {
+					t.Errorf("subject count = %d, want 1", got)
+				}
+				if _, exists := attrs["ext_authz.subject_keys"]; exists {
+					t.Error("default trace contains subject identifiers")
 				}
 			}
 			if test.name == "no usable subject" {
@@ -309,7 +303,7 @@ func TestCheckDeniesInvalidInputsAndMissingGrants(t *testing.T) {
 func TestCheckEnforcerErrorHardStops(t *testing.T) {
 	config := loadInputsConfig(t)
 	enforcer := &failingEnforcer{}
-	service, exporter, metrics := newTracedService(t, config, enforcer)
+	service, exporter, metrics := newTracedService(t, config, enforcer, false)
 	request := newInputRequest()
 	setInputJWT(t, request, map[string]any{
 		"iss": "https://idp.example.test/", "organization_id": "org/acme",
@@ -324,7 +318,7 @@ func TestCheckEnforcerErrorHardStops(t *testing.T) {
 	if enforcer.calls != 1 {
 		t.Errorf("enforcer calls = %d, want 1", enforcer.calls)
 	}
-	expectTraceError(t, check, "policy matcher failed")
+	expectTraceError(t, check, "policy evaluation failed")
 	metricText := scrapeMetrics(t, metrics)
 	for _, line := range []string{
 		`jwt_ext_authz_total{decision="deny",tenant="prod"} 1`,
@@ -334,10 +328,8 @@ func TestCheckEnforcerErrorHardStops(t *testing.T) {
 			t.Errorf("policy evaluation failure metrics missing %q", line)
 		}
 	}
-	if got := attributesByKey(check.Attributes)["ext_authz.error_subject"].AsString(); got != casbin.SubjectKey(api.SubjectRef{
-		Source: "primary", Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme",
-	}) {
-		t.Errorf("error subject = %q, want organization subject", got)
+	if _, exists := attributesByKey(check.Attributes)["ext_authz.error_subject"]; exists {
+		t.Error("default error trace contains a subject identifier")
 	}
 
 }
@@ -345,7 +337,7 @@ func TestCheckEnforcerErrorHardStops(t *testing.T) {
 func TestCheckConcurrent(t *testing.T) {
 	config := loadInputsConfig(t)
 	metrics := observability.NewMetrics()
-	service := NewService(config, compiledEnforcer(t, config), noop.NewTracerProvider().Tracer("test"), metrics)
+	service := NewService(config, compiledEnforcer(t, config), noop.NewTracerProvider().Tracer("test"), metrics, false)
 	groupRequest := newInputRequest()
 	setInputJWT(t, groupRequest, map[string]any{
 		"iss": "https://idp.example.test/", "realm_access": map[string]any{"roles": []any{"telemetry-reader"}},
@@ -407,7 +399,7 @@ func TestNewServicePanicsWithoutEnforcer(t *testing.T) {
 					t.Errorf("NewService panic = %v, want a missing enforcer panic", got)
 				}
 			}()
-			NewService(api.API{}, test.enforcer, nil, nil)
+			NewService(api.API{}, test.enforcer, nil, nil, false)
 		})
 	}
 }
@@ -444,7 +436,7 @@ func (e *failingEnforcer) Enforce(...any) (bool, error) {
 	return false, errors.New("policy matcher failed")
 }
 
-func newTracedService(t *testing.T, config api.API, enforcer policyEnforcer) (*Service, *tracetest.InMemoryExporter, *observability.Metrics) {
+func newTracedService(t *testing.T, config api.API, enforcer policyEnforcer, includeSubjects bool) (*Service, *tracetest.InMemoryExporter, *observability.Metrics) {
 	t.Helper()
 	exporter := tracetest.NewInMemoryExporter()
 	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
@@ -454,7 +446,7 @@ func newTracedService(t *testing.T, config api.API, enforcer policyEnforcer) (*S
 		}
 	})
 	metrics := observability.NewMetrics()
-	return NewService(config, enforcer, provider.Tracer("test"), metrics), exporter, metrics
+	return NewService(config, enforcer, provider.Tracer("test"), metrics, includeSubjects), exporter, metrics
 }
 
 func compiledEnforcer(t testing.TB, config api.API) *casbinv2.Enforcer {
