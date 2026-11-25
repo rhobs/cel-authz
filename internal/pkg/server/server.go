@@ -22,10 +22,10 @@ import (
 	"google.golang.org/grpc"
 	"gopkg.in/yaml.v3"
 
-	"rhobs-authz-new/internal/pkg/authz"
-	"rhobs-authz-new/internal/pkg/casbin"
-	"rhobs-authz-new/internal/pkg/observability"
-	"rhobs-authz-new/pkg/api"
+	"rhobs-ext-authz/internal/pkg/authz"
+	"rhobs-ext-authz/internal/pkg/casbin"
+	"rhobs-ext-authz/internal/pkg/observability"
+	"rhobs-ext-authz/pkg/api"
 )
 
 const shutdownTimeout = 5 * time.Second
@@ -39,13 +39,13 @@ type Config struct {
 }
 
 func ParseFlags(args []string) (Config, error) {
-	flags := flag.NewFlagSet("rhobs-authz", flag.ContinueOnError)
+	flags := flag.NewFlagSet("rhobs-ext-authz", flag.ContinueOnError)
 	var config Config
 	flags.StringVar(&config.APIConfigPath, "api-config", "", "path to authorization API YAML")
 	flags.StringVar(&config.GRPCAddr, "grpc-addr", ":9000", "gRPC authorization listen address")
 	flags.StringVar(&config.HTTPAddr, "http-addr", ":8080", "HTTP probes and metrics listen address")
 	flags.TextVar(&config.LogLevel, "log-level", slog.LevelInfo, "minimum log level: debug, info, warn, error")
-	flags.StringVar(&config.Trace.ServiceName, "service-name", "rhobs-authz", "trace service name")
+	flags.StringVar(&config.Trace.ServiceName, "service-name", "rhobs-ext-authz", "trace service name")
 	flags.StringVar(&config.Trace.Endpoint, "otlp-endpoint", "localhost:4317", "OTLP gRPC collector address")
 	flags.BoolVar(&config.Trace.Insecure, "otlp-insecure", false, "use plaintext for the OTLP connection")
 	flags.DurationVar(&config.Trace.Timeout, "otlp-timeout", 5*time.Second, "OTLP export timeout")
@@ -178,7 +178,7 @@ func serve(ctx context.Context, grpcListener, httpListener net.Listener, traceCo
 func newApp(provider trace.TracerProvider, metrics *observability.Metrics, authorization authorizationConfig) *app {
 	application := &app{grpcServer: grpc.NewServer()}
 	authv3.RegisterAuthorizationServer(application.grpcServer,
-		authz.NewService(authorization.api, authorization.enforcer, provider.Tracer("rhobs-authz/authz"), metrics),
+		authz.NewService(authorization.api, authorization.enforcer, provider.Tracer("rhobs-ext-authz/authz"), metrics),
 	)
 
 	mux := http.NewServeMux()

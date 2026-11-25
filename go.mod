@@ -1,4 +1,4 @@
-module rhobs-authz-new
+module rhobs-ext-authz
 
 go 1.26.0
 

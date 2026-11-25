@@ -14,8 +14,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"rhobs-authz-new/internal/pkg/observability"
-	"rhobs-authz-new/pkg/api"
+	"rhobs-ext-authz/internal/pkg/observability"
+	"rhobs-ext-authz/pkg/api"
 )
 
 type policyEnforcer interface {

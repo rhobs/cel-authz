@@ -9,7 +9,7 @@ import (
 	"net/url"
 	"slices"
 
-	"rhobs-authz-new/pkg/api"
+	"rhobs-ext-authz/pkg/api"
 )
 
 //go:embed model.conf

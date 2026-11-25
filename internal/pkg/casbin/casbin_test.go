@@ -10,7 +10,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"rhobs-authz-new/pkg/api"
+	"rhobs-ext-authz/pkg/api"
 )
 
 var updateGolden = flag.Bool("update", false, "update Casbin golden files")

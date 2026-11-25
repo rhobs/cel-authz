@@ -1,4 +1,4 @@
-# rhobs-authz-new
+# rhobs-ext-authz
 
 This project is a Go service for Envoy v3 external authorization over gRPC.
 Each `Check` request uses the API mapping and Casbin policy to decide
@@ -76,7 +76,7 @@ Go 1.26 and Make are required.
 
 ```sh
 make build
-./bin/rhobs-authz -api-config=example.api.yaml
+./bin/rhobs-ext-authz -api-config=example.api.yaml
 ```
 
 The gRPC service listens on `:9000`. The HTTP server listens on
@@ -111,7 +111,7 @@ Use these flags to change the server settings:
 | `-grpc-addr` | `:9000` | gRPC listen address |
 | `-http-addr` | `:8080` | Probe and metrics listen address |
 | `-log-level` | `info` | Minimum log level: debug, info, warn, error |
-| `-service-name` | `rhobs-authz` | Trace service name |
+| `-service-name` | `rhobs-ext-authz` | Trace service name |
 | `-otlp-endpoint` | `localhost:4317` | OTLP gRPC collector address |
 | `-otlp-insecure` | `false` | Use plaintext OTLP |
 | `-otlp-timeout` | `5s` | OTLP export timeout |
@@ -146,7 +146,7 @@ gRPC metadata. The service sends spans to an OTLP gRPC collector.
 To use a local collector without TLS, run:
 
 ```sh
-./bin/rhobs-authz -api-config=example.api.yaml \
+./bin/rhobs-ext-authz -api-config=example.api.yaml \
   -otlp-endpoint=localhost:4317 -otlp-insecure
 ```
 
@@ -156,7 +156,7 @@ collector does not affect authorization checks or readiness.
 
 ## Envoy and Kubernetes
 
-Configure an Envoy HTTP/2 cluster named `rhobs-authz` for the
+Configure an Envoy HTTP/2 cluster named `rhobs-ext-authz` for the
 plaintext gRPC service on port 9000. Point the `ext_authz` filter at
 this cluster:
 
@@ -168,7 +168,7 @@ typed_config:
   failure_mode_allow: false
   grpc_service:
     envoy_grpc:
-      cluster_name: rhobs-authz
+      cluster_name: rhobs-ext-authz
     timeout: 0.2s
 ```
 

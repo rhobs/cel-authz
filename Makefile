@@ -14,7 +14,7 @@ lint: tools
 
 build:
 	mkdir -p bin
-	$(GO) build -o bin/rhobs-authz ./cmd/rhobs-authz
+	$(GO) build -o bin/rhobs-ext-authz ./cmd/rhobs-ext-authz
 
 test:
 	$(GO) test ./...

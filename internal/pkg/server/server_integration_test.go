@@ -24,12 +24,12 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"rhobs-authz-new/internal/pkg/observability"
+	"rhobs-ext-authz/internal/pkg/observability"
 )
 
 const (
 	integrationAPIConfigPath = "testdata/integration.api.yaml"
-	integrationServiceName   = "rhobs-authz-test"
+	integrationServiceName   = "rhobs-ext-authz-test"
 	integrationParentSpanID  = "bbbbbbbbbbbbbbbb"
 
 	metricsReadRole  = "role/metrics:read"

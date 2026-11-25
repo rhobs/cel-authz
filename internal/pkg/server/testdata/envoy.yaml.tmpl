@@ -80,7 +80,7 @@ static_resources:
                       failure_mode_allow: false
                       grpc_service:
                         envoy_grpc:
-                          cluster_name: rhobs-authz
+                          cluster_name: rhobs-ext-authz
                         timeout: 1s
                       metadata_context_namespaces:
                         - envoy.filters.http.jwt_authn
@@ -101,7 +101,7 @@ static_resources:
                     socket_address:
                       address: 127.0.0.1
                       port_value: {{.UpstreamPort}}
-    - name: rhobs-authz
+    - name: rhobs-ext-authz
       type: STATIC
       connect_timeout: 1s
       typed_extension_protocol_options:
@@ -110,7 +110,7 @@ static_resources:
           explicit_http_config:
             http2_protocol_options: {}
       load_assignment:
-        cluster_name: rhobs-authz
+        cluster_name: rhobs-ext-authz
         endpoints:
           - lb_endpoints:
               - endpoint:

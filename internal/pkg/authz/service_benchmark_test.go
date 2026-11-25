@@ -8,8 +8,8 @@ import (
 	"go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/grpc/codes"
 
-	"rhobs-authz-new/internal/pkg/observability"
-	"rhobs-authz-new/pkg/api"
+	"rhobs-ext-authz/internal/pkg/observability"
+	"rhobs-ext-authz/pkg/api"
 )
 
 func BenchmarkCheck(b *testing.B) {
