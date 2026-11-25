@@ -1,0 +1,3 @@
+p,role/read
+g,subject/alice,subject/group,prod
+g,subject/group,role/read,sandbox

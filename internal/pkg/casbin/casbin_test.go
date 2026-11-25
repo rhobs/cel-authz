@@ -131,7 +131,7 @@ func TestCompiledPolicyEnforcesRoles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compile API: %v", err)
 	}
-	enforcer, err := NewEnforcer(model, policy)
+	enforcer, err := NewEnforcer(model, policy, DefaultMaxHierarchyLevel)
 	if err != nil {
 		t.Fatalf("load compiled Casbin policy: %v", err)
 	}
@@ -217,7 +217,7 @@ func TestNewEnforcerRejectsInvalidCompiledInput(t *testing.T) {
 		{name: "wrong rule size", model: model, policy: []byte("p,role/one,role/two\n"), want: "invalid policy rule size"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if _, err := NewEnforcer(test.model, test.policy); err == nil || !strings.Contains(err.Error(), test.want) {
+			if _, err := NewEnforcer(test.model, test.policy, DefaultMaxHierarchyLevel); err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Errorf("NewEnforcer() error = %v, want %q", err, test.want)
 			}
 		})
@@ -229,7 +229,7 @@ func TestNewEnforcerAllowsEmptyPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compile API: %v", err)
 	}
-	enforcer, err := NewEnforcer(model, nil)
+	enforcer, err := NewEnforcer(model, nil, DefaultMaxHierarchyLevel)
 	if err != nil {
 		t.Fatalf("load empty policy: %v", err)
 	}

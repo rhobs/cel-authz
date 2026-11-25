@@ -463,7 +463,7 @@ func compiledEnforcer(t testing.TB, config api.API) *casbinv2.Enforcer {
 	if err != nil {
 		t.Fatalf("compile policy: %v", err)
 	}
-	enforcer, err := casbin.NewEnforcer(model, policy)
+	enforcer, err := casbin.NewEnforcer(model, policy, casbin.DefaultMaxHierarchyLevel)
 	if err != nil {
 		t.Fatalf("load policy: %v", err)
 	}

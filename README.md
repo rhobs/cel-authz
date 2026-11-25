@@ -27,6 +27,14 @@ They must not have a `source`. A local group can contain members from
 multiple sources. Each external member must name its source.
 JWT subject mappings must not use the local group namespace.
 
+Use `-max-hierarchy-level` to set the maximum number of membership links
+in a policy chain. The default is 10. Count each link from a subject to
+a group and the final link to a role. For example,
+`alice -> readers -> metrics:read` has two links. The default permits
+nine nested local groups between an external subject and its role.
+Startup fails if any policy chain exceeds the limit. Increase the limit
+to support deeper chains. The value must be positive.
+
 The `pkg/api` package defines the YAML API types. At startup, the server
 validates the API file. It uses `internal/pkg/casbin.Compile` to build
 a Casbin model and CSV policy from groups and grants. Grant role names
@@ -108,6 +116,7 @@ Use these flags to change the server settings:
 | Flag | Default | Purpose |
 | --- | --- | --- |
 | `-api-config` | required | API YAML file |
+| `-max-hierarchy-level` | `10` | Maximum membership links per policy chain |
 | `-grpc-addr` | `:9000` | gRPC listen address |
 | `-http-addr` | `:8080` | Probe and metrics listen address |
 | `-log-level` | `info` | Minimum log level: debug, info, warn, error |

@@ -31,17 +31,19 @@ import (
 const shutdownTimeout = 5 * time.Second
 
 type Config struct {
-	APIConfigPath string
-	GRPCAddr      string
-	HTTPAddr      string
-	LogLevel      slog.Level
-	Trace         observability.TraceConfig
+	APIConfigPath     string
+	MaxHierarchyLevel int
+	GRPCAddr          string
+	HTTPAddr          string
+	LogLevel          slog.Level
+	Trace             observability.TraceConfig
 }
 
 func ParseFlags(args []string) (Config, error) {
 	flags := flag.NewFlagSet("rhobs-ext-authz", flag.ContinueOnError)
 	var config Config
 	flags.StringVar(&config.APIConfigPath, "api-config", "", "path to authorization API YAML")
+	flags.IntVar(&config.MaxHierarchyLevel, "max-hierarchy-level", casbin.DefaultMaxHierarchyLevel, "maximum membership links in a policy chain")
 	flags.StringVar(&config.GRPCAddr, "grpc-addr", ":9000", "gRPC authorization listen address")
 	flags.StringVar(&config.HTTPAddr, "http-addr", ":8080", "HTTP probes and metrics listen address")
 	flags.TextVar(&config.LogLevel, "log-level", slog.LevelInfo, "minimum log level: debug, info, warn, error")
@@ -58,6 +60,9 @@ func ParseFlags(args []string) (Config, error) {
 	}
 	if strings.TrimSpace(config.APIConfigPath) == "" {
 		return Config{}, errors.New("API config path must not be empty")
+	}
+	if config.MaxHierarchyLevel <= 0 {
+		return Config{}, errors.New("max-hierarchy-level must be positive")
 	}
 	if strings.TrimSpace(config.GRPCAddr) == "" || strings.TrimSpace(config.HTTPAddr) == "" {
 		return Config{}, errors.New("listen addresses must not be empty")
@@ -93,7 +98,7 @@ type authorizationConfig struct {
 func Run(ctx context.Context, config Config) error {
 	slog.InfoContext(ctx, "starting authz server", "api_config", config.APIConfigPath,
 		"log_level", config.LogLevel.String())
-	authorization, err := prepareAuthorization(config.APIConfigPath)
+	authorization, err := prepareAuthorization(config.APIConfigPath, config.MaxHierarchyLevel)
 	if err != nil {
 		return err
 	}
@@ -103,7 +108,8 @@ func Run(ctx context.Context, config Config) error {
 	}
 	slog.InfoContext(ctx, "authorization policy loaded",
 		"role_mappings", len(authorization.api.RoleMappings), "groups", len(authorization.api.Groups),
-		"tenants", len(authorization.api.Tenants), "grants", grants)
+		"tenants", len(authorization.api.Tenants), "grants", grants,
+		"max_hierarchy_level", config.MaxHierarchyLevel)
 
 	grpcListener, err := net.Listen("tcp", config.GRPCAddr)
 	if err != nil {
@@ -120,7 +126,7 @@ func Run(ctx context.Context, config Config) error {
 	return serve(ctx, grpcListener, httpListener, config.Trace, authorization)
 }
 
-func prepareAuthorization(path string) (authorizationConfig, error) {
+func prepareAuthorization(path string, maxHierarchyLevel int) (authorizationConfig, error) {
 	if strings.TrimSpace(path) == "" {
 		return authorizationConfig{}, errors.New("API config path must not be empty")
 	}
@@ -147,7 +153,7 @@ func prepareAuthorization(path string) (authorizationConfig, error) {
 	if err != nil {
 		return authorizationConfig{}, fmt.Errorf("compile API config %q: %w", path, err)
 	}
-	enforcer, err := casbin.NewEnforcer(modelConf, policyCSV)
+	enforcer, err := casbin.NewEnforcer(modelConf, policyCSV, maxHierarchyLevel)
 	if err != nil {
 		return authorizationConfig{}, fmt.Errorf("load Casbin policy from API config %q: %w", path, err)
 	}

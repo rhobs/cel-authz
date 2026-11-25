@@ -82,7 +82,7 @@ func TestResolveInputsRoleAttributeCompilesToPolicyCheck(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compile API config: %v", err)
 	}
-	enforcer, err := casbin.NewEnforcer(model, policy)
+	enforcer, err := casbin.NewEnforcer(model, policy, casbin.DefaultMaxHierarchyLevel)
 	if err != nil {
 		t.Fatalf("load Casbin policy: %v", err)
 	}

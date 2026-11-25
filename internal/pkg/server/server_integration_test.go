@@ -24,6 +24,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/structpb"
 
+	"rhobs-ext-authz/internal/pkg/casbin"
 	"rhobs-ext-authz/internal/pkg/observability"
 )
 
@@ -470,9 +471,10 @@ func TestRunReportsBusyListeners(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			err := Run(context.Background(), Config{
-				APIConfigPath: integrationAPIConfigPath,
-				GRPCAddr:      test.grpcAddr,
-				HTTPAddr:      test.httpAddr,
+				APIConfigPath:     integrationAPIConfigPath,
+				MaxHierarchyLevel: casbin.DefaultMaxHierarchyLevel,
+				GRPCAddr:          test.grpcAddr,
+				HTTPAddr:          test.httpAddr,
 				Trace: observability.TraceConfig{
 					ServiceName: integrationServiceName,
 					Endpoint:    "127.0.0.1:4317",
@@ -507,7 +509,7 @@ func startTraceCollector(t *testing.T) (*traceCollector, observability.TraceConf
 
 func startIntegrationServer(t *testing.T, traceConfig observability.TraceConfig) *integrationServer {
 	t.Helper()
-	authorization, err := prepareAuthorization(integrationAPIConfigPath)
+	authorization, err := prepareAuthorization(integrationAPIConfigPath, casbin.DefaultMaxHierarchyLevel)
 	if err != nil {
 		t.Fatalf("prepare integration authorization: %v", err)
 	}

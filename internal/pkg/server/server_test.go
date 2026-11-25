@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/trace/noop"
+	"gopkg.in/yaml.v3"
 
 	"rhobs-ext-authz/internal/pkg/casbin"
 	"rhobs-ext-authz/internal/pkg/observability"
@@ -28,9 +30,13 @@ func TestParseFlags(t *testing.T) {
 	if defaults.APIConfigPath != "api.yaml" || defaults.GRPCAddr != ":9000" || defaults.HTTPAddr != ":8080" || defaults.LogLevel != slog.LevelInfo || defaults.Trace.ServiceName != "rhobs-ext-authz" || defaults.Trace.Endpoint != "localhost:4317" || defaults.Trace.Insecure || defaults.Trace.SampleRatio != 1 {
 		t.Fatalf("default config = %+v", defaults)
 	}
+	if defaults.MaxHierarchyLevel != 10 {
+		t.Fatalf("default max hierarchy level = %d, want 10", defaults.MaxHierarchyLevel)
+	}
 
 	config, err := ParseFlags([]string{
 		"-api-config=overridden.yaml",
+		"-max-hierarchy-level=20",
 		"-grpc-addr=127.0.0.1:9001",
 		"-http-addr=127.0.0.1:8081",
 		"-service-name=authz-test",
@@ -44,6 +50,75 @@ func TestParseFlags(t *testing.T) {
 	}
 	if config.APIConfigPath != "overridden.yaml" || config.GRPCAddr != "127.0.0.1:9001" || config.HTTPAddr != "127.0.0.1:8081" || config.Trace.ServiceName != "authz-test" || config.Trace.Endpoint != "collector:4317" || !config.Trace.Insecure || config.Trace.Timeout != 2*time.Second || config.Trace.SampleRatio != 0.25 {
 		t.Fatalf("override config = %+v", config)
+	}
+	if config.MaxHierarchyLevel != 20 {
+		t.Fatalf("override max hierarchy level = %d, want 20", config.MaxHierarchyLevel)
+	}
+}
+
+func TestParseFlagsRejectsInvalidHierarchyLimit(t *testing.T) {
+	for _, limit := range []string{"0", "-1", "invalid"} {
+		_, err := ParseFlags([]string{"-api-config=api.yaml", "-max-hierarchy-level=" + limit})
+		if err == nil || !strings.Contains(err.Error(), "max-hierarchy-level") {
+			t.Errorf("ParseFlags(limit=%q) error = %v, want hierarchy limit error", limit, err)
+		}
+	}
+}
+
+func TestRunHierarchyLimitBeforeListening(t *testing.T) {
+	contents, err := os.ReadFile(testAPIConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var policy api.API
+	if err := yaml.Unmarshal(contents, &policy); err != nil {
+		t.Fatal(err)
+	}
+	subject := policy.Tenants[0].Grants[0].Subject
+	previous := subject
+	for i := range 10 {
+		name := fmt.Sprintf("group-%d", i)
+		policy.Groups = append(policy.Groups, api.Group{Name: name, Namespace: "local", Members: []api.SubjectRef{previous}})
+		previous = api.SubjectRef{Kind: api.SubjectKindGroup, Namespace: "local", ID: name}
+	}
+	policy.Tenants[0].Grants[0].Subject = previous
+	contents, err = yaml.Marshal(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "api.yaml")
+	if err := os.WriteFile(path, contents, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "default rejects deep policy", want: "exceeds max-hierarchy-level 10"},
+		{name: "override allows deep policy", args: []string{"-max-hierarchy-level=11"}, want: "listen for gRPC checks"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			args := append([]string{"-api-config=" + path, "-grpc-addr=invalid listen address", "-http-addr=invalid listen address"}, test.args...)
+			config, err := ParseFlags(args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := Run(context.Background(), config); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("Run() error = %v, want %q", err, test.want)
+			}
+			if len(test.args) == 0 {
+				return
+			}
+			authorization, err := prepareAuthorization(path, config.MaxHierarchyLevel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			allowed, err := authorization.enforcer.Enforce(casbin.SubjectKey(subject), "prod-west", casbin.RoleKey("metrics:read"))
+			if err != nil || !allowed {
+				t.Errorf("Enforce() = %t, %v; want allow with increased limit", allowed, err)
+			}
+		})
 	}
 }
 
@@ -96,7 +171,7 @@ func TestParseFlagsRejectsInvalidTraceSettings(t *testing.T) {
 }
 
 func TestPrepareAuthorizationLoadsCompiledPolicy(t *testing.T) {
-	authorization, err := prepareAuthorization(testAPIConfigPath)
+	authorization, err := prepareAuthorization(testAPIConfigPath, casbin.DefaultMaxHierarchyLevel)
 	if err != nil {
 		t.Fatalf("prepare authorization: %v", err)
 	}
@@ -144,13 +219,13 @@ func TestPrepareAuthorizationRejectsInvalidFiles(t *testing.T) {
 			if err := os.WriteFile(path, test.contents, 0o600); err != nil {
 				t.Fatalf("write API file: %v", err)
 			}
-			if _, err := prepareAuthorization(path); err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), test.want) {
+			if _, err := prepareAuthorization(path, casbin.DefaultMaxHierarchyLevel); err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), test.want) {
 				t.Errorf("prepareAuthorization(%q) error = %v, want path and %q", path, err, test.want)
 			}
 		})
 	}
 	missingPath := filepath.Join(t.TempDir(), "missing.yaml")
-	if _, err := prepareAuthorization(missingPath); err == nil || !strings.Contains(err.Error(), missingPath) || !strings.Contains(err.Error(), "read API config") {
+	if _, err := prepareAuthorization(missingPath, casbin.DefaultMaxHierarchyLevel); err == nil || !strings.Contains(err.Error(), missingPath) || !strings.Contains(err.Error(), "read API config") {
 		t.Errorf("prepareAuthorization(%q) error = %v, want read error with path", missingPath, err)
 	}
 }
@@ -161,9 +236,10 @@ func TestRunRejectsInvalidAPIConfigBeforeListening(t *testing.T) {
 		t.Fatalf("write API file: %v", err)
 	}
 	err := Run(context.Background(), Config{
-		APIConfigPath: path,
-		GRPCAddr:      "invalid listen address",
-		HTTPAddr:      "invalid listen address",
+		APIConfigPath:     path,
+		MaxHierarchyLevel: casbin.DefaultMaxHierarchyLevel,
+		GRPCAddr:          "invalid listen address",
+		HTTPAddr:          "invalid listen address",
 	})
 	if err == nil || !strings.Contains(err.Error(), "validate API:") || !strings.Contains(err.Error(), "jwt") {
 		t.Errorf("Run() error = %v, want API validation error before listening", err)
@@ -171,7 +247,7 @@ func TestRunRejectsInvalidAPIConfigBeforeListening(t *testing.T) {
 }
 
 func TestProbeResponses(t *testing.T) {
-	authorization, err := prepareAuthorization(testAPIConfigPath)
+	authorization, err := prepareAuthorization(testAPIConfigPath, casbin.DefaultMaxHierarchyLevel)
 	if err != nil {
 		t.Fatalf("prepare authorization: %v", err)
 	}
