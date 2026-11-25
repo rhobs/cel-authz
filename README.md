@@ -156,6 +156,18 @@ collector does not affect authorization checks or readiness.
 
 ## Envoy and Kubernetes
 
+Envoy is the trust boundary for this service. It authenticates each
+request before it calls `ext_authz`. Requests that fail authentication
+do not reach the authorization service.
+
+The gRPC listener is for trusted Envoy instances only. The deployment
+must enforce this access restriction. The service uses plaintext gRPC
+and trusts the JWT claims and authorization attributes that Envoy sends.
+
+Envoy must limit the set of tenant values sent to the service. The
+service uses each tenant value as a metric label, including for denied
+checks. This restriction keeps the number of metric series bounded.
+
 Configure an Envoy HTTP/2 cluster named `rhobs-ext-authz` for the
 plaintext gRPC service on port 9000. Point the `ext_authz` filter at
 this cluster:
