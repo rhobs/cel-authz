@@ -167,11 +167,11 @@ func resolveSubjects(mappings []api.RoleMapping, claims map[string]any) ([]strin
 					continue
 				}
 				for _, item := range values {
-					subjectKeys = appendSubjectKey(subjectKeys, seen, subject, item)
+					subjectKeys = appendSubjectKey(subjectKeys, seen, mapping.Name, subject, item)
 				}
 				continue
 			}
-			subjectKeys = appendSubjectKey(subjectKeys, seen, subject, value)
+			subjectKeys = appendSubjectKey(subjectKeys, seen, mapping.Name, subject, value)
 		}
 	}
 	if !matchedIssuer {
@@ -210,12 +210,12 @@ func claimValue(path *api.ClaimPath, claims map[string]any) (any, bool) {
 	return value, true
 }
 
-func appendSubjectKey(keys []string, seen map[string]struct{}, mapping api.SubjectMapping, value any) []string {
+func appendSubjectKey(keys []string, seen map[string]struct{}, source string, mapping api.SubjectMapping, value any) []string {
 	id, ok := value.(string)
 	if !ok {
 		return keys
 	}
-	subject := api.SubjectRef{Kind: mapping.Kind, Namespace: mapping.Namespace, ID: id}
+	subject := api.SubjectRef{Source: source, Kind: mapping.Kind, Namespace: mapping.Namespace, ID: id}
 	if err := subject.Valid(); err != nil {
 		return keys
 	}

@@ -29,6 +29,7 @@ groups:
     namespace: local
     members:
       - kind: group
+        source: primary
         namespace: role
         id: telemetry-reader
 
@@ -37,6 +38,7 @@ tenants:
     grants:
       - subject:
           kind: principal
+          source: primary
           namespace: organization
           id: org/acme
         role: "telemetry:read"

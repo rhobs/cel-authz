@@ -73,7 +73,7 @@ func TestCheckAllowsAndRecordsTelemetry(t *testing.T) {
 		"http.request.method":  "GET",
 		"url.path":             "/api/v1/telemetry/42",
 		"ext_authz.matched_subject": casbin.SubjectKey(api.SubjectRef{
-			Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme",
+			Source: "primary", Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme",
 		}),
 	}
 	if got, want := len(attrs), len(wantAttrs)+1; got != want {
@@ -85,7 +85,7 @@ func TestCheckAllowsAndRecordsTelemetry(t *testing.T) {
 		}
 	}
 	if got := attrs["ext_authz.subject_keys"].AsStringSlice(); !slices.Equal(got, []string{casbin.SubjectKey(api.SubjectRef{
-		Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme",
+		Source: "primary", Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme",
 	})}) {
 		t.Errorf("subject keys = %v, want organization subject", got)
 	}
@@ -141,13 +141,13 @@ func TestCheckAllowsLaterSubject(t *testing.T) {
 	check := onlyCheckSpan(t, exporter)
 	attrs := attributesByKey(check.Attributes)
 	if got := attrs["ext_authz.matched_subject"].AsString(); got != casbin.SubjectKey(api.SubjectRef{
-		Kind: api.SubjectKindGroup, Namespace: "role", ID: "telemetry-reader",
+		Source: "primary", Kind: api.SubjectKindGroup, Namespace: "role", ID: "telemetry-reader",
 	}) {
 		t.Errorf("matched subject = %q, want telemetry-reader group", got)
 	}
 	wantSubjects := []string{
-		casbin.SubjectKey(api.SubjectRef{Kind: api.SubjectKindPrincipal, Namespace: "email", ID: "ungranted@example.test"}),
-		casbin.SubjectKey(api.SubjectRef{Kind: api.SubjectKindGroup, Namespace: "role", ID: "telemetry-reader"}),
+		casbin.SubjectKey(api.SubjectRef{Source: "primary", Kind: api.SubjectKindPrincipal, Namespace: "email", ID: "ungranted@example.test"}),
+		casbin.SubjectKey(api.SubjectRef{Source: "primary", Kind: api.SubjectKindGroup, Namespace: "role", ID: "telemetry-reader"}),
 	}
 	if got := attrs["ext_authz.subject_keys"].AsStringSlice(); !slices.Equal(got, wantSubjects) {
 		t.Errorf("subject keys = %v, want %v", got, wantSubjects)
@@ -263,7 +263,7 @@ func TestCheckDeniesInvalidInputsAndMissingGrants(t *testing.T) {
 					t.Errorf("span tenant = %q, want other", got)
 				}
 				wantSubject := casbin.SubjectKey(api.SubjectRef{
-					Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme",
+					Source: "primary", Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme",
 				})
 				if got := attrs["ext_authz.subject_keys"].AsStringSlice(); !slices.Equal(got, []string{wantSubject}) {
 					t.Errorf("subject keys = %v, want %q", got, wantSubject)
@@ -335,7 +335,7 @@ func TestCheckEnforcerErrorHardStops(t *testing.T) {
 		}
 	}
 	if got := attributesByKey(check.Attributes)["ext_authz.error_subject"].AsString(); got != casbin.SubjectKey(api.SubjectRef{
-		Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme",
+		Source: "primary", Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme",
 	}) {
 		t.Errorf("error subject = %q, want organization subject", got)
 	}

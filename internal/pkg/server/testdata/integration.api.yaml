@@ -27,14 +27,35 @@ role_mappings:
       - kind: principal
         namespace: partner
         claim: account_id
+      - kind: principal
+        namespace: organization
+        claim: organization_id
+      - kind: principal
+        namespace: user
+        claim: user_id
+      - kind: principal
+        namespace: email
+        claim: email
+        when:
+          claim: email_verified
+          equals: true
+      - kind: group
+        namespace: role
+        claim: [realm_access, roles]
+        many: true
 
 groups:
   - name: viewers
     namespace: local
     members:
       - kind: group
+        source: primary
         namespace: role
         id: logs-reader
+      - kind: group
+        source: partner
+        namespace: role
+        id: partner-logs-reader
 
   - name: operators
     namespace: local
@@ -43,6 +64,7 @@ groups:
         namespace: local
         id: viewers
       - kind: principal
+        source: primary
         namespace: user
         id: u123
 
@@ -51,12 +73,14 @@ tenants:
     grants:
       - subject:
           kind: principal
+          source: primary
           namespace: organization
           id: org/acme
         role: "metrics:read"
 
       - subject:
           kind: group
+          source: primary
           namespace: role
           id: metrics-writer
         role: "metrics:write"
@@ -69,18 +93,21 @@ tenants:
 
       - subject:
           kind: principal
+          source: primary
           namespace: user
           id: direct-user
         role: "logs:write"
 
       - subject:
           kind: principal
+          source: primary
           namespace: email
           id: reader@example.test
         role: "metrics:read"
 
       - subject:
           kind: principal
+          source: partner
           namespace: partner
           id: partner-account
         role: "metrics:read"
@@ -89,6 +116,7 @@ tenants:
     grants:
       - subject:
           kind: principal
+          source: primary
           namespace: organization
           id: org/acme
         role: "metrics:write"

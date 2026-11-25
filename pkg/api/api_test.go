@@ -38,12 +38,15 @@ func TestDecodeAPI(t *testing.T) {
 		t.Errorf("role claim = %v, want a nested, many-valued claim", got)
 	}
 	if len(config.Groups) != 1 || config.Groups[0].Namespace != "local" || len(config.Groups[0].Members) != 1 {
-		t.Errorf("groups = %+v, want a local group with one member", config.Groups)
+		t.Fatalf("groups = %+v, want a local group with one member", config.Groups)
+	}
+	if got := config.Groups[0].Members[0].Source; got != "sso" {
+		t.Errorf("group member source = %q, want sso", got)
 	}
 	if len(config.Tenants) != 1 || config.Tenants[0].Name != "test" {
 		t.Fatalf("tenants = %+v, want the test tenant", config.Tenants)
 	}
-	if grants := config.Tenants[0].Grants; len(grants) != 1 || grants[0].Subject.Namespace != "local" || grants[0].Role != "telemetry:read" {
+	if grants := config.Tenants[0].Grants; len(grants) != 1 || grants[0].Subject.Namespace != "local" || grants[0].Subject.Source != "" || grants[0].Role != "telemetry:read" {
 		t.Errorf("grants = %+v, want a local group grant", grants)
 	}
 	if got := config.DataSources.JWT; got != (DynamicMetadataSource{Namespace: "envoy.filters.http.jwt_authn", Key: "rhobs_authz"}) {

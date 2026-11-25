@@ -105,16 +105,22 @@ func TestCompileRejectsInvalidReferences(t *testing.T) {
 
 func TestSubjectKeySeparatesComponents(t *testing.T) {
 	refs := []api.SubjectRef{
-		{Kind: api.SubjectKindPrincipal, Namespace: "email", ID: "a/b"},
-		{Kind: api.SubjectKindPrincipal, Namespace: "email/a", ID: "b"},
-		{Kind: api.SubjectKindGroup, Namespace: "email", ID: "a/b"},
+		{Source: "sso", Kind: api.SubjectKindPrincipal, Namespace: "email", ID: "a/b"},
+		{Source: "sso", Kind: api.SubjectKindPrincipal, Namespace: "email/a", ID: "b"},
+		{Source: "sso", Kind: api.SubjectKindGroup, Namespace: "email", ID: "a/b"},
+		{Source: "partner", Kind: api.SubjectKindPrincipal, Namespace: "email", ID: "a/b"},
+		{Source: "sso/principal", Kind: api.SubjectKindPrincipal, Namespace: "email", ID: "a/b"},
+		{Source: "sso", Kind: "principal/principal", Namespace: "email", ID: "a/b"},
+		{Kind: api.SubjectKindGroup, Namespace: "local", ID: "readers"},
+		{Source: "sso", Kind: api.SubjectKindGroup, Namespace: "local", ID: "readers"},
 	}
-	keys := make([]string, len(refs))
-	for i, ref := range refs {
-		keys[i] = SubjectKey(ref)
-	}
-	if keys[0] == keys[1] || keys[0] == keys[2] || keys[1] == keys[2] {
-		t.Errorf("subject keys are not distinct: %v", keys)
+	seen := make(map[string]api.SubjectRef, len(refs))
+	for _, ref := range refs {
+		key := SubjectKey(ref)
+		if previous, exists := seen[key]; exists {
+			t.Errorf("subject key collision for %v and %v: %q", previous, ref, key)
+		}
+		seen[key] = ref
 	}
 }
 
@@ -137,47 +143,47 @@ func TestCompiledPolicyEnforcesRoles(t *testing.T) {
 		want    bool
 	}{
 		{
-			name: "nested group in prod", subject: api.SubjectRef{Kind: "principal", Namespace: "email", ID: "reader@example.test"},
+			name: "nested group in prod", subject: api.SubjectRef{Source: "sso", Kind: "principal", Namespace: "email", ID: "reader@example.test"},
 			tenant: "prod", role: "telemetry:read", want: true,
 		},
 		{
-			name: "direct group member in prod", subject: api.SubjectRef{Kind: "principal", Namespace: "user", ID: "u123"},
+			name: "direct group member in prod", subject: api.SubjectRef{Source: "sso", Kind: "principal", Namespace: "user", ID: "u123"},
 			tenant: "prod", role: "telemetry:read", want: true,
 		},
 		{
-			name: "tenant isolation", subject: api.SubjectRef{Kind: "principal", Namespace: "user", ID: "u123"},
+			name: "tenant isolation", subject: api.SubjectRef{Source: "sso", Kind: "principal", Namespace: "user", ID: "u123"},
 			tenant: "sandbox", role: "telemetry:read",
 		},
 		{
-			name: "tenant without grants", subject: api.SubjectRef{Kind: "principal", Namespace: "user", ID: "u123"},
+			name: "tenant without grants", subject: api.SubjectRef{Source: "sso", Kind: "principal", Namespace: "user", ID: "u123"},
 			tenant: "empty", role: "telemetry:read",
 		},
 		{
-			name: "unknown tenant", subject: api.SubjectRef{Kind: "principal", Namespace: "user", ID: "u123"},
+			name: "unknown tenant", subject: api.SubjectRef{Source: "sso", Kind: "principal", Namespace: "user", ID: "u123"},
 			tenant: "missing", role: "telemetry:read",
 		},
 		{
-			name: "external group grant", subject: api.SubjectRef{Kind: "group", Namespace: "role", ID: "telemetry-reader"},
+			name: "external group grant", subject: api.SubjectRef{Source: "sso", Kind: "group", Namespace: "role", ID: "telemetry-reader"},
 			tenant: "sandbox", role: "telemetry:read", want: true,
 		},
 		{
-			name: "escaped organization ID", subject: api.SubjectRef{Kind: "principal", Namespace: "organization", ID: "org/acme"},
+			name: "escaped organization ID", subject: api.SubjectRef{Source: "sso", Kind: "principal", Namespace: "organization", ID: "org/acme"},
 			tenant: "prod", role: "reports:read", want: true,
 		},
 		{
-			name: "principal tenant isolation", subject: api.SubjectRef{Kind: "principal", Namespace: "organization", ID: "org/acme"},
+			name: "principal tenant isolation", subject: api.SubjectRef{Source: "sso", Kind: "principal", Namespace: "organization", ID: "org/acme"},
 			tenant: "sandbox", role: "reports:read",
 		},
 		{
-			name: "write grant", subject: api.SubjectRef{Kind: "principal", Namespace: "email", ID: "writer@example.test"},
+			name: "write grant", subject: api.SubjectRef{Source: "sso", Kind: "principal", Namespace: "email", ID: "writer@example.test"},
 			tenant: "sandbox", role: "telemetry:write", want: true,
 		},
 		{
-			name: "role isolation", subject: api.SubjectRef{Kind: "principal", Namespace: "user", ID: "u123"},
+			name: "role isolation", subject: api.SubjectRef{Source: "sso", Kind: "principal", Namespace: "user", ID: "u123"},
 			tenant: "prod", role: "telemetry:write",
 		},
 		{
-			name: "unknown role", subject: api.SubjectRef{Kind: "principal", Namespace: "user", ID: "u123"},
+			name: "unknown role", subject: api.SubjectRef{Source: "sso", Kind: "principal", Namespace: "user", ID: "u123"},
 			tenant: "prod", role: "missing:read",
 		},
 	}
@@ -227,7 +233,7 @@ func TestNewEnforcerAllowsEmptyPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load empty policy: %v", err)
 	}
-	allowed, err := enforcer.Enforce(SubjectKey(api.SubjectRef{Kind: api.SubjectKindPrincipal, Namespace: "email", ID: "reader@example.test"}), "prod", RoleKey("telemetry:read"))
+	allowed, err := enforcer.Enforce(SubjectKey(api.SubjectRef{Source: "sso", Kind: api.SubjectKindPrincipal, Namespace: "email", ID: "reader@example.test"}), "prod", RoleKey("telemetry:read"))
 	if err != nil {
 		t.Fatalf("enforce empty policy: %v", err)
 	}

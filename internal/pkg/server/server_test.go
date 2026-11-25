@@ -100,7 +100,7 @@ func TestPrepareAuthorizationLoadsCompiledPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare authorization: %v", err)
 	}
-	subject := casbin.SubjectKey(api.SubjectRef{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org-acme"})
+	subject := casbin.SubjectKey(api.SubjectRef{Source: "primary", Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org-acme"})
 	for _, test := range []struct {
 		tenant string
 		want   bool

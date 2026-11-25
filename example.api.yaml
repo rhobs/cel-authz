@@ -1,6 +1,7 @@
 # role_mappings map claims to subjects and groups.
 # A claim is a top-level key or a list of nested keys in the JWT payload.
-# The subject or group is identified by its kind, namespace, and ID.
+# External subjects are identified by source, kind, namespace, and ID.
+# The source is the name of the role mapping that extracts the subject.
 # The ID is the value of the claim at the specified path.
 # If the value at the claim path is a list, use many: true to map
 # each element to a separate subject or group.
@@ -37,15 +38,18 @@ role_mappings:
 # groups are collections of subjects that can be granted roles together.
 # Members can be principals or other groups.
 # Configured groups use the local namespace; nested groups are transitive.
+# Local group references omit source; external members require it.
 # Cycles between configured groups are invalid.
 groups:
   - name: my-custom-trace-access-group
     namespace: local
     members:
       - kind: group
+        source: internal-sso
         namespace: role
         id: trace-reader
       - kind: principal
+        source: internal-sso
         namespace: email
         id: "analyst@example.com"
 
@@ -55,30 +59,35 @@ tenants:
     grants:
       - subject:
           kind: principal
+          source: internal-sso
           namespace: organization
           id: org-acme
         role: "metrics:read"
 
       - subject:
           kind: principal
+          source: internal-sso
           namespace: organization
           id: org-acme
         role: "logs:read"
 
       - subject:
           kind: principal
+          source: internal-sso
           namespace: organization
           id: org-acme
         role: "traces:read"
 
       - subject:
           kind: principal
+          source: internal-sso
           namespace: organization
           id: org-acme
         role: "alerts:read"
 
       - subject:
           kind: principal
+          source: internal-sso
           namespace: organization
           id: org-acme
         role: "silences:read"
@@ -87,24 +96,28 @@ tenants:
     grants:
       - subject:
           kind: principal
+          source: internal-sso
           namespace: organization
           id: org-acme
         role: "metrics:read"
 
       - subject:
           kind: principal
+          source: internal-sso
           namespace: user
           id: u123
         role: "logs:read"
 
       - subject:
           kind: principal
+          source: internal-sso
           namespace: email
           id: "analyst@example.com"
         role: "metrics:read"
 
       - subject:
           kind: group
+          source: internal-sso
           namespace: role
           id: trace-reader
         role: "traces:read"

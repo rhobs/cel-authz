@@ -37,8 +37,8 @@ const (
 	logsReadRole     = "role/logs:read"
 	logsWriteRole    = "role/logs:write"
 
-	organizationSubject = "subject/principal/organization/org%2Facme"
-	writerGroupSubject  = "subject/group/role/metrics-writer"
+	organizationSubject = "subject/primary/principal/organization/org%2Facme"
+	writerGroupSubject  = "subject/primary/group/role/metrics-writer"
 )
 
 type traceCollector struct {
@@ -191,8 +191,8 @@ func integrationCheckScenarios() []checkScenario {
 			allowed: true, reason: "matched_grant", role: metricsWriteRole,
 			matchedSubject: writerGroupSubject,
 			subjectKeys: []string{
-				"subject/principal/organization/org%2Fother",
-				"subject/group/role/other",
+				"subject/primary/principal/organization/org%2Fother",
+				"subject/primary/group/role/other",
 				writerGroupSubject,
 			},
 		},
@@ -206,7 +206,7 @@ func integrationCheckScenarios() []checkScenario {
 				})
 			},
 			allowed: true, reason: "matched_grant", role: logsReadRole,
-			matchedSubject: "subject/group/role/logs-reader",
+			matchedSubject: "subject/primary/group/role/logs-reader",
 		},
 		{
 			name: "local group principal",
@@ -217,7 +217,7 @@ func integrationCheckScenarios() []checkScenario {
 				})
 			},
 			allowed: true, reason: "matched_grant", role: logsReadRole,
-			matchedSubject: "subject/principal/user/u123",
+			matchedSubject: "subject/primary/principal/user/u123",
 		},
 		{
 			name: "verified email",
@@ -228,7 +228,7 @@ func integrationCheckScenarios() []checkScenario {
 				})
 			},
 			allowed: true, reason: "matched_grant", role: metricsReadRole,
-			matchedSubject: "subject/principal/email/reader@example.test",
+			matchedSubject: "subject/primary/principal/email/reader@example.test",
 		},
 		{
 			name: "partner issuer",
@@ -238,8 +238,86 @@ func integrationCheckScenarios() []checkScenario {
 				})
 			},
 			allowed: true, reason: "matched_grant", role: metricsReadRole,
-			matchedSubject: "subject/principal/partner/partner-account",
+			matchedSubject: "subject/partner/principal/partner/partner-account",
 			issuer:         "https://partner.example.test/",
+		},
+		{
+			name: "organization grant is issuer scoped",
+			change: func(t *testing.T, request *authv3.CheckRequest) {
+				setIntegrationJWT(t, request, map[string]any{
+					"iss": "https://partner.example.test/", "organization_id": "org/acme",
+				})
+			},
+			reason: "no_grant", role: metricsReadRole, issuer: "https://partner.example.test/",
+			subjectKeys: []string{"subject/partner/principal/organization/org%2Facme"},
+		},
+		{
+			name: "email grant is issuer scoped",
+			change: func(t *testing.T, request *authv3.CheckRequest) {
+				setIntegrationJWT(t, request, map[string]any{
+					"iss": "https://partner.example.test/", "email": "reader@example.test", "email_verified": true,
+				})
+			},
+			reason: "no_grant", role: metricsReadRole, issuer: "https://partner.example.test/",
+			subjectKeys: []string{"subject/partner/principal/email/reader@example.test"},
+		},
+		{
+			name: "user grant is issuer scoped",
+			change: func(t *testing.T, request *authv3.CheckRequest) {
+				setIntegrationAttribute(request, "role", "logs:write")
+				setIntegrationJWT(t, request, map[string]any{
+					"iss": "https://partner.example.test/", "user_id": "direct-user",
+				})
+			},
+			reason: "no_grant", role: logsWriteRole, issuer: "https://partner.example.test/",
+			subjectKeys: []string{"subject/partner/principal/user/direct-user"},
+		},
+		{
+			name: "external group grant is issuer scoped",
+			change: func(t *testing.T, request *authv3.CheckRequest) {
+				setIntegrationAttribute(request, "role", "metrics:write")
+				setIntegrationJWT(t, request, map[string]any{
+					"iss":          "https://partner.example.test/",
+					"realm_access": map[string]any{"roles": []any{"metrics-writer"}},
+				})
+			},
+			reason: "no_grant", role: metricsWriteRole, issuer: "https://partner.example.test/",
+			subjectKeys: []string{"subject/partner/group/role/metrics-writer"},
+		},
+		{
+			name: "nested group membership is issuer scoped",
+			change: func(t *testing.T, request *authv3.CheckRequest) {
+				setIntegrationAttribute(request, "role", "logs:read")
+				setIntegrationJWT(t, request, map[string]any{
+					"iss":          "https://partner.example.test/",
+					"realm_access": map[string]any{"roles": []any{"logs-reader"}},
+				})
+			},
+			reason: "no_grant", role: logsReadRole, issuer: "https://partner.example.test/",
+			subjectKeys: []string{"subject/partner/group/role/logs-reader"},
+		},
+		{
+			name: "local group principal membership is issuer scoped",
+			change: func(t *testing.T, request *authv3.CheckRequest) {
+				setIntegrationAttribute(request, "role", "logs:read")
+				setIntegrationJWT(t, request, map[string]any{
+					"iss": "https://partner.example.test/", "user_id": "u123",
+				})
+			},
+			reason: "no_grant", role: logsReadRole, issuer: "https://partner.example.test/",
+			subjectKeys: []string{"subject/partner/principal/user/u123"},
+		},
+		{
+			name: "local group explicitly shares access across issuers",
+			change: func(t *testing.T, request *authv3.CheckRequest) {
+				setIntegrationAttribute(request, "role", "logs:read")
+				setIntegrationJWT(t, request, map[string]any{
+					"iss":          "https://partner.example.test/",
+					"realm_access": map[string]any{"roles": []any{"partner-logs-reader"}},
+				})
+			},
+			allowed: true, reason: "matched_grant", role: logsReadRole, issuer: "https://partner.example.test/",
+			matchedSubject: "subject/partner/group/role/partner-logs-reader",
 		},
 		{
 			name: "attributes tenant and JSON JWT",
@@ -280,7 +358,7 @@ func integrationCheckScenarios() []checkScenario {
 				})
 			},
 			allowed: true, reason: "matched_grant", role: logsWriteRole,
-			matchedSubject: "subject/principal/user/direct-user", noHTTP: true,
+			matchedSubject: "subject/primary/principal/user/direct-user", noHTTP: true,
 		},
 		{
 			name: "role has no grant",
@@ -305,7 +383,7 @@ func integrationCheckScenarios() []checkScenario {
 				})
 			},
 			reason: "no_grant", role: metricsReadRole,
-			subjectKeys: []string{"subject/principal/organization/org%2Fother"},
+			subjectKeys: []string{"subject/primary/principal/organization/org%2Fother"},
 		},
 		{
 			name: "missing tenant",

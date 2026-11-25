@@ -18,9 +18,9 @@ var casbinModel string
 type casbinRule [4]string
 
 // SubjectKey returns the subject key used as r.sub in the generated model.
-// Escaping keeps kind, namespace, and ID distinct even when they contain '/'.
+// Escaping keeps source, kind, namespace, and ID distinct when they contain '/'.
 func SubjectKey(s api.SubjectRef) string {
-	return "subject/" + url.PathEscape(s.Kind) + "/" + url.PathEscape(s.Namespace) + "/" + url.PathEscape(s.ID)
+	return "subject/" + url.PathEscape(s.Source) + "/" + url.PathEscape(s.Kind) + "/" + url.PathEscape(s.Namespace) + "/" + url.PathEscape(s.ID)
 }
 
 // Compile returns the embedded model and CSV policy from groups and tenant

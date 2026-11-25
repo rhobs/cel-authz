@@ -103,8 +103,10 @@ type Grant struct {
 	Role    string     `yaml:"role"`
 }
 
-// SubjectRef identifies a principal or group by kind, namespace, and ID.
+// SubjectRef identifies a principal or group. Source names a role mapping;
+// local groups omit it.
 type SubjectRef struct {
+	Source    string `yaml:"source,omitempty"`
 	Kind      string `yaml:"kind"`
 	Namespace string `yaml:"namespace"`
 	ID        string `yaml:"id"`

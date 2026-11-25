@@ -25,9 +25,11 @@ groups:
     namespace: local
     members:
       - kind: principal
+        source: sso
         namespace: email
         id: reader@example.test
       - kind: group
+        source: sso
         namespace: role
         id: telemetry-reader
 
@@ -38,6 +40,7 @@ groups:
         namespace: local
         id: viewers
       - kind: principal
+        source: sso
         namespace: user
         id: u123
 
@@ -52,6 +55,7 @@ tenants:
 
       - subject:
           kind: principal
+          source: sso
           namespace: organization
           id: org/acme
         role: "reports:read"
@@ -60,12 +64,14 @@ tenants:
     grants:
       - subject:
           kind: principal
+          source: sso
           namespace: email
           id: writer@example.test
         role: "telemetry:write"
 
       - subject:
           kind: group
+          source: sso
           namespace: role
           id: telemetry-reader
         role: "telemetry:read"

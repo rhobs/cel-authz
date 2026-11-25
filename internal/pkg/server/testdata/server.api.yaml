@@ -12,6 +12,7 @@ tenants:
     grants:
       - subject:
           kind: principal
+          source: primary
           namespace: organization
           id: org-acme
         role: "metrics:read"

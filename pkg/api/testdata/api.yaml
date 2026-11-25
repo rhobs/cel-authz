@@ -19,6 +19,7 @@ groups:
     namespace: local
     members:
       - kind: principal
+        source: sso
         namespace: email
         id: "operator@example.test"
 

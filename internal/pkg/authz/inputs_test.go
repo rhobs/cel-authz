@@ -33,10 +33,10 @@ func TestResolveInputsReadsMetadataAttributesAndJWT(t *testing.T) {
 		t.Fatalf("ResolveInputs() error = %v", err)
 	}
 	assertInputs(t, inputs, "prod", "telemetry:read", []api.SubjectRef{
-		{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
-		{Kind: api.SubjectKindPrincipal, Namespace: "email", ID: "reader@example.test"},
-		{Kind: api.SubjectKindGroup, Namespace: "role", ID: "telemetry-reader"},
-		{Kind: api.SubjectKindPrincipal, Namespace: "user", ID: "u123"},
+		{Source: "primary", Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
+		{Source: "primary", Kind: api.SubjectKindPrincipal, Namespace: "email", ID: "reader@example.test"},
+		{Source: "primary", Kind: api.SubjectKindGroup, Namespace: "role", ID: "telemetry-reader"},
+		{Source: "secondary", Kind: api.SubjectKindPrincipal, Namespace: "user", ID: "u123"},
 	})
 }
 
@@ -53,7 +53,20 @@ func TestResolveInputsUsesConfiguredRoleAttribute(t *testing.T) {
 		t.Fatalf("ResolveInputs() error = %v", err)
 	}
 	assertInputs(t, inputs, "prod", "telemetry:write", []api.SubjectRef{
-		{Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
+		{Source: "primary", Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
+	})
+}
+
+func TestResolveInputsSeparatesMappingsForSameIssuer(t *testing.T) {
+	config := loadInputsConfig(t)
+	config.RoleMappings[1].Subjects = config.RoleMappings[0].Subjects
+	inputs, err := ResolveInputs(config, newInputRequest())
+	if err != nil {
+		t.Fatalf("ResolveInputs() error = %v", err)
+	}
+	assertInputs(t, inputs, "prod", "telemetry:read", []api.SubjectRef{
+		{Source: "primary", Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
+		{Source: "secondary", Kind: api.SubjectKindPrincipal, Namespace: "organization", ID: "org/acme"},
 	})
 }
 

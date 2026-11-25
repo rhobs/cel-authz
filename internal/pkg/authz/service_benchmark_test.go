@@ -23,7 +23,7 @@ func BenchmarkCheck(b *testing.B) {
 					config.Tenants[0].Grants = make([]api.Grant, grants)
 					for i := range grants {
 						config.Tenants[0].Grants[i] = api.Grant{
-							Subject: api.SubjectRef{Kind: api.SubjectKindGroup, Namespace: "role", ID: fmt.Sprintf("group-%d", i)},
+							Subject: api.SubjectRef{Source: "primary", Kind: api.SubjectKindGroup, Namespace: "role", ID: fmt.Sprintf("group-%d", i)},
 							Role:    "telemetry:read",
 						}
 					}

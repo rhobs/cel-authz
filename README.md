@@ -15,6 +15,18 @@ Declare each tenant once in the `tenants` list. Each entry has a unique
 in that tenant. For an existing API file, move each top-level grant into
 its tenant's `grants` list and remove the grant's `tenant` field.
 
+Each external subject reference must have a `source` field. Set it to
+the `name` of a role mapping, such as `source: internal-sso`. This applies
+to grant subjects and group members. The source separates identities
+from different mappings, even when their kind, namespace, and ID match.
+Add this field to existing external subject references before startup.
+Missing or unknown sources cause startup to fail.
+
+Local group references use `kind: group` and `namespace: local`.
+They must not have a `source`. A local group can contain members from
+multiple sources. Each external member must name its source.
+JWT subject mappings must not use the local group namespace.
+
 The `pkg/api` package defines the YAML API types. At startup, the server
 validates the API file. It uses `internal/pkg/casbin.Compile` to build
 a Casbin model and CSV policy from groups and grants. Grant role names

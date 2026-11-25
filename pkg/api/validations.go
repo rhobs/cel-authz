@@ -30,7 +30,7 @@ func (a API) Valid() error {
 		}
 		groups[group.Name] = group
 	}
-	if err := validGroupReferences(a.Groups, groups); err != nil {
+	if err := validGroupReferences(a.Groups, groups, mappingNames); err != nil {
 		return err
 	}
 
@@ -44,10 +44,8 @@ func (a API) Valid() error {
 		}
 		tenants[tenant.Name] = struct{}{}
 		for j, grant := range tenant.Grants {
-			if isLocalGroup(grant.Subject) {
-				if _, exists := groups[grant.Subject.ID]; !exists {
-					return fmt.Errorf("tenants[%d].grants[%d]: unknown local group %q", i, j, grant.Subject.ID)
-				}
+			if err := validSubjectReference(grant.Subject, groups, mappingNames); err != nil {
+				return fmt.Errorf("tenants[%d].grants[%d]: %w", i, j, err)
 			}
 		}
 	}
@@ -87,6 +85,9 @@ func (m SubjectMapping) Valid() error {
 	}
 	if err := required("subject namespace", m.Namespace); err != nil {
 		return err
+	}
+	if m.Kind == SubjectKindGroup && m.Namespace == "local" {
+		return errors.New("subject mapping must not use the local group namespace")
 	}
 	if err := m.Claim.Valid(); err != nil {
 		return fmt.Errorf("claim: %w", err)
@@ -154,7 +155,7 @@ func (g Grant) Valid() error {
 	return required("grant role", g.Role)
 }
 
-// Valid checks the subject kind, namespace, and ID.
+// Valid checks the subject identity and source requirements.
 func (s SubjectRef) Valid() error {
 	if err := validSubjectKind(s.Kind); err != nil {
 		return err
@@ -162,7 +163,16 @@ func (s SubjectRef) Valid() error {
 	if err := required("subject namespace", s.Namespace); err != nil {
 		return err
 	}
-	return required("subject ID", s.ID)
+	if err := required("subject ID", s.ID); err != nil {
+		return err
+	}
+	if isLocalGroup(s) {
+		if s.Source != "" {
+			return errors.New("local group must not have a source")
+		}
+		return nil
+	}
+	return required("subject source", s.Source)
 }
 
 // Valid checks the two required filter metadata inputs.
@@ -221,13 +231,24 @@ func isLocalGroup(ref SubjectRef) bool {
 	return ref.Kind == SubjectKindGroup && ref.Namespace == "local"
 }
 
-func validGroupReferences(groupList []Group, groups map[string]Group) error {
+func validSubjectReference(ref SubjectRef, groups map[string]Group, mappingNames map[string]struct{}) error {
+	if isLocalGroup(ref) {
+		if _, exists := groups[ref.ID]; !exists {
+			return fmt.Errorf("unknown local group %q", ref.ID)
+		}
+		return nil
+	}
+	if _, exists := mappingNames[ref.Source]; !exists {
+		return fmt.Errorf("unknown subject source %q", ref.Source)
+	}
+	return nil
+}
+
+func validGroupReferences(groupList []Group, groups map[string]Group, mappingNames map[string]struct{}) error {
 	for i, group := range groupList {
 		for j, member := range group.Members {
-			if isLocalGroup(member) {
-				if _, exists := groups[member.ID]; !exists {
-					return fmt.Errorf("groups[%d].members[%d]: unknown local group %q", i, j, member.ID)
-				}
+			if err := validSubjectReference(member, groups, mappingNames); err != nil {
+				return fmt.Errorf("groups[%d].members[%d]: %w", i, j, err)
 			}
 		}
 	}

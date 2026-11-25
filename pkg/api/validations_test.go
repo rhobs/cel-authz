@@ -72,6 +72,7 @@ func TestValidReceiversRejectInvalidValues(t *testing.T) {
 		{name: "mapping subjects", value: RoleMapping{Type: JWTSourceName, Name: "sso", Issuer: "https://idp.test"}, want: "at least one subject"},
 		{name: "subject mapping kind", value: SubjectMapping{Kind: "robot", Namespace: "email", Claim: &claim}, want: "subject kind"},
 		{name: "subject mapping namespace", value: SubjectMapping{Kind: SubjectKindPrincipal, Claim: &claim}, want: "subject namespace"},
+		{name: "local group mapping", value: SubjectMapping{Kind: SubjectKindGroup, Namespace: "local", Claim: &claim}, want: "must not use the local group namespace"},
 		{name: "subject mapping claim", value: SubjectMapping{Kind: SubjectKindPrincipal, Namespace: "email"}, want: "claim path"},
 		{name: "subject mapping condition", value: SubjectMapping{Kind: SubjectKindPrincipal, Namespace: "email", Claim: &claim, When: &ClaimCondition{}}, want: "when"},
 		{name: "condition claim", value: ClaimCondition{}, want: "claim path"},
@@ -89,6 +90,11 @@ func TestValidReceiversRejectInvalidValues(t *testing.T) {
 		{name: "subject kind", value: SubjectRef{Kind: "robot", Namespace: "email", ID: "a"}, want: "subject kind"},
 		{name: "subject namespace", value: SubjectRef{Kind: SubjectKindPrincipal, ID: "a"}, want: "subject namespace"},
 		{name: "subject ID", value: SubjectRef{Kind: SubjectKindPrincipal, Namespace: "email"}, want: "subject ID"},
+		{name: "principal source", value: SubjectRef{Kind: SubjectKindPrincipal, Namespace: "email", ID: "a"}, want: "subject source must not be empty"},
+		{name: "external group source", value: SubjectRef{Kind: SubjectKindGroup, Namespace: "role", ID: "reader"}, want: "subject source must not be empty"},
+		{name: "source whitespace", value: SubjectRef{Source: " sso", Kind: SubjectKindPrincipal, Namespace: "email", ID: "a"}, want: "subject source must not have surrounding whitespace"},
+		{name: "source control character", value: SubjectRef{Source: "sso\nother", Kind: SubjectKindPrincipal, Namespace: "email", ID: "a"}, want: "subject source must not contain control characters"},
+		{name: "local group source", value: SubjectRef{Source: "sso", Kind: SubjectKindGroup, Namespace: "local", ID: "operators"}, want: "local group must not have a source"},
 		{name: "missing JWT metadata namespace", value: DynamicMetadataSource{Key: "payload"}, want: "dynamic metadata namespace"},
 		{name: "missing JWT metadata key", value: DynamicMetadataSource{Namespace: "jwt_authn"}, want: "dynamic metadata key"},
 		{name: "missing attribute namespace", value: AttributesSource{Key: "attrs", Role: "role", Tenant: "tenant"}, want: "dynamic metadata namespace"},
@@ -113,6 +119,34 @@ func TestAPIValidRejectsInvalidReferences(t *testing.T) {
 		change func(*API)
 		want   string
 	}{
+		{
+			name: "unknown grant source",
+			change: func(config *API) {
+				config.Tenants[0].Grants[0].Subject = SubjectRef{Source: "missing", Kind: SubjectKindPrincipal, Namespace: "email", ID: "a"}
+			},
+			want: "tenants[0].grants[0]: unknown subject source",
+		},
+		{
+			name: "missing grant source",
+			change: func(config *API) {
+				config.Tenants[0].Grants[0].Subject = SubjectRef{Kind: SubjectKindGroup, Namespace: "role", ID: "reader"}
+			},
+			want: "tenants[0]: grants[0]: subject: subject source must not be empty",
+		},
+		{
+			name: "unknown group member source",
+			change: func(config *API) {
+				config.Groups[0].Members[0].Source = "missing"
+			},
+			want: "groups[0].members[0]: unknown subject source",
+		},
+		{
+			name: "missing group member source",
+			change: func(config *API) {
+				config.Groups[0].Members[0].Source = ""
+			},
+			want: "groups[0]: members[0]: subject source must not be empty",
+		},
 		{
 			name: "duplicate tenant",
 			change: func(config *API) {
