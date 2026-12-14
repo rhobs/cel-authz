@@ -224,6 +224,42 @@ func TestNewEnforcerRejectsInvalidCompiledInput(t *testing.T) {
 	}
 }
 
+func TestCompiledPolicyPreservesSpecialValues(t *testing.T) {
+	for _, value := range []string{"a/b", "a%2Fb", "a,b", `a"b`, "a b", "#a", "a:b"} {
+		t.Run(value, func(t *testing.T) {
+			config := loadCasbinFixture(t)
+			config.RoleMappings[0].Name = value
+			subject := api.SubjectRef{Source: value, Kind: api.SubjectKindPrincipal, Namespace: value, ID: value}
+			config.Groups = nil
+			config.Tenants = []api.Tenant{{Name: value, Grants: []api.Grant{{Subject: subject, Role: value}}}}
+			model, policy, err := Compile(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			enforcer, err := NewEnforcer(model, policy, DefaultMaxHierarchyLevel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, test := range []struct {
+				subject api.SubjectRef
+				tenant  string
+				role    string
+				want    bool
+			}{
+				{subject: subject, tenant: value, role: value, want: true},
+				{subject: subject, tenant: value + "-other", role: value},
+				{subject: subject, tenant: value, role: value + "-other"},
+				{subject: api.SubjectRef{Source: value, Kind: subject.Kind, Namespace: value, ID: value + "-other"}, tenant: value, role: value},
+			} {
+				allowed, err := enforcer.Enforce(SubjectKey(test.subject), test.tenant, RoleKey(test.role))
+				if err != nil || allowed != test.want {
+					t.Errorf("Enforce(%v, %q, %q) = %t, %v; want %t", test.subject, test.tenant, test.role, allowed, err, test.want)
+				}
+			}
+		})
+	}
+}
+
 func TestNewEnforcerAllowsEmptyPolicy(t *testing.T) {
 	model, _, err := Compile(loadCasbinFixture(t))
 	if err != nil {

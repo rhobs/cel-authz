@@ -154,6 +154,40 @@ func TestCheckAllowsLaterSubject(t *testing.T) {
 	}
 }
 
+func TestCheckSeparatesIssuers(t *testing.T) {
+	for _, grant := range []string{"principal", "local group"} {
+		t.Run(grant, func(t *testing.T) {
+			config := loadInputsConfig(t)
+			config.RoleMappings[1].Issuer = "https://partner.example.test/"
+			config.RoleMappings[1].Subjects = config.RoleMappings[0].Subjects
+			if grant == "principal" {
+				config.Tenants[0].Grants = config.Tenants[0].Grants[:1]
+			} else {
+				config.Tenants[0].Grants = config.Tenants[0].Grants[1:]
+			}
+			service := NewService(config, compiledEnforcer(t, config),
+				noop.NewTracerProvider().Tracer("test"), observability.NewMetrics(), false)
+			for _, test := range []struct {
+				issuer string
+				code   codes.Code
+			}{
+				{issuer: config.RoleMappings[0].Issuer, code: codes.OK},
+				{issuer: config.RoleMappings[1].Issuer, code: codes.PermissionDenied},
+			} {
+				request := newInputRequest()
+				setInputJWT(t, request, map[string]any{
+					"iss": test.issuer, "organization_id": "org/acme",
+					"realm_access": map[string]any{"roles": []any{"telemetry-reader"}},
+				})
+				response, err := service.Check(t.Context(), request)
+				if err != nil || response.GetStatus().GetCode() != int32(test.code) {
+					t.Errorf("Check(issuer=%q) = %v, %v; want %s", test.issuer, response, err, test.code)
+				}
+			}
+		})
+	}
+}
+
 func TestCheckDeniesInvalidInputsAndMissingGrants(t *testing.T) {
 	tests := []struct {
 		name      string

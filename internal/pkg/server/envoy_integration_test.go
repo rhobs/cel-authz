@@ -151,6 +151,24 @@ func TestEnvoyAuthorizationAndTracing(t *testing.T) {
 			assertEnvoyTrace(t, traces[scenario.traceID], scenario)
 		})
 	}
+	t.Run("authorization service unavailable", func(t *testing.T) {
+		request, err := http.NewRequest(http.MethodGet, proxyURL+"/api/v1/metrics/query", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", "Bearer "+allowedToken)
+		response, err := client.Do(request)
+		if err != nil {
+			t.Fatalf("request through Envoy after authorization shutdown: %v", err)
+		}
+		defer func() { _ = response.Body.Close() }()
+		if response.StatusCode != http.StatusForbidden {
+			t.Errorf("status = %d, want 403 when authorization is unavailable", response.StatusCode)
+		}
+		if got := upstreamRequests.Load(); got != 2 {
+			t.Errorf("upstream received %d requests, want 2 after authorization shutdown", got)
+		}
+	})
 }
 
 func assertEnvoyAuthorizationMetrics(t *testing.T, client *http.Client, adminURL string) {
