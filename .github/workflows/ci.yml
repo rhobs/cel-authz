@@ -19,6 +19,7 @@ jobs:
       - run: make lint
       - run: make test-race
       - run: make build
+      - run: docker build -t rhobs-ext-authz .
 
   integration:
     runs-on: ubuntu-latest

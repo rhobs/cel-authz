@@ -80,11 +80,20 @@ failure details and use a generic message for policy evaluation errors.
 
 ## Run
 
-Go 1.26 and Make are required.
+To build the binary, install Go 1.26 and Make.
 
 ```sh
 make build
 ./bin/rhobs-ext-authz -api-config=example.api.yaml
+```
+
+To use Docker, build the image and mount the API file:
+
+```sh
+docker build -t rhobs-ext-authz .
+docker run --rm -p 127.0.0.1:9000:9000 -p 127.0.0.1:8080:8080 \
+  -v "$(pwd)/example.api.yaml:/etc/rhobs-ext-authz/api.yaml:ro" \
+  rhobs-ext-authz -api-config=/etc/rhobs-ext-authz/api.yaml
 ```
 
 The gRPC service listens on `:9000`. The HTTP server listens on
