@@ -80,7 +80,7 @@ failure details and use a generic message for policy evaluation errors.
 
 ## Run
 
-To build the binary, install Go 1.26 and Make.
+To build the binary, install Go 1.26.12 or later and Make.
 
 ```sh
 make build
