@@ -196,19 +196,33 @@ checks. This restriction keeps the number of metric series bounded.
 
 Configure an Envoy HTTP/2 cluster named `rhobs-ext-authz` for the
 plaintext gRPC service on port 9000. Point the `ext_authz` filter at
-this cluster:
+this cluster. Forward both filter metadata namespaces from
+`data_sources` in the API file:
 
 ```yaml
 name: envoy.filters.http.ext_authz
 typed_config:
   "@type": >-
     type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
+  transport_api_version: V3
   failure_mode_allow: false
   grpc_service:
     envoy_grpc:
       cluster_name: rhobs-ext-authz
     timeout: 0.2s
+  metadata_context_namespaces:
+    - envoy.filters.http.jwt_authn
+    - REPLACE_WITH_FILTER_METADATA_NAMESPACE
 ```
+
+Replace the attributes namespace with the value from your API file.
+Put the JWT verification filter and the filter that sets authorization
+attributes before `ext_authz`. These filters must supply both metadata
+objects. Set the JWT filter's `payload_in_metadata` to the JWT source
+key, such as `rhobs_authz`. Derive the required role from trusted route
+configuration. Validate tenant values before you send them to this service.
+The complete test configuration is in
+`internal/pkg/server/testdata/envoy.yaml.tmpl`.
 
 Use the HTTP port for Kubernetes probes and Prometheus scraping:
 
