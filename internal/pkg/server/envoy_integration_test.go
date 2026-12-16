@@ -76,8 +76,8 @@ func TestEnvoyAuthorizationAndTracing(t *testing.T) {
 	})
 	scenarios := []envoyTraceScenario{
 		{name: "unsampled allow", token: allowedToken, status: http.StatusOK, body: "upstream response"},
-		{name: "allow", token: allowedToken, sampled: true, status: http.StatusOK, body: "upstream response", reason: "matched_grant"},
-		{name: "no grant", token: signEnvoyJWT(t, key, "org/other"), sampled: true, status: http.StatusForbidden, body: "Access denied", reason: "no_grant"},
+		{name: "allow", token: allowedToken, sampled: true, status: http.StatusOK, body: "upstream response", reason: "matched_policy"},
+		{name: "no grant", token: signEnvoyJWT(t, key, "org/other"), sampled: true, status: http.StatusForbidden, body: "Access denied", reason: "no_match"},
 		{name: "invalid signature", token: invalidToken, sampled: true, status: http.StatusUnauthorized},
 		{name: "missing JWT", sampled: true, status: http.StatusUnauthorized},
 	}
@@ -129,17 +129,18 @@ func TestEnvoyAuthorizationAndTracing(t *testing.T) {
 		t.Fatalf("metrics status = %d", status)
 	}
 	for _, line := range []string{
-		`jwt_ext_authz_total{decision="allow",tenant="prod-west"} 2`,
-		`jwt_ext_authz_total{decision="deny",tenant="prod-west"} 1`,
+		`cel_authz_policy_evaluations_total{outcome="match",policy="metrics-read",role="metrics:read",tenant="prod-west"} 2`,
+		`cel_authz_policy_evaluations_total{outcome="error",policy="broken-allow",role="metrics:read",tenant="prod-west"} 3`,
+		`cel_authz_policy_evaluations_total{outcome="no_match",policy="metrics-read",role="metrics:read",tenant="prod-west"} 1`,
 	} {
 		if !strings.Contains(metrics, line) {
 			t.Errorf("service metrics missing %q", line)
 		}
 	}
-	if got := strings.Count(metrics, "\njwt_ext_authz_total{"); got != 2 {
-		t.Errorf("service exposes %d decision series, want two; JWT rejections must stop at Envoy", got)
+	if got := strings.Count(metrics, "\ncel_authz_policy_evaluations_total{"); got != 3 {
+		t.Errorf("service exposes %d policy series, want three; JWT rejections must stop at Envoy", got)
 	}
-	if strings.Contains(metrics, "jwt_ext_authz_errors_total{") {
+	if strings.Contains(metrics, "cel_authz_input_errors_total{") {
 		t.Error("normal denials must not count as errors; JWT rejections must stop at Envoy")
 	}
 	if err := server.stop(t); err != nil {
@@ -401,7 +402,7 @@ func assertEnvoyTrace(t *testing.T, spans []envoyTestSpan, scenario envoyTraceSc
 	var checks []*tracev1.Span
 	for _, exported := range spans {
 		byID[hex.EncodeToString(exported.span.GetSpanId())] = exported
-		if exported.service == integrationServiceName {
+		if exported.service == integrationServiceName && exported.span.GetName() == "ext_authz.Check" {
 			checks = append(checks, exported.span)
 		}
 	}
@@ -421,8 +422,8 @@ func assertEnvoyTrace(t *testing.T, spans []envoyTestSpan, scenario envoyTraceSc
 			t.Errorf("default authorization span contains %s", key)
 		}
 	}
-	if got := attributes["ext_authz.subject_count"].GetIntValue(); got != 1 {
-		t.Errorf("authorization subject count = %d, want 1", got)
+	if got := attributes["ext_authz.tenant"].GetStringValue(); got != "prod-west" {
+		t.Errorf("tenant trace attribute = %q", got)
 	}
 	if check.GetKind() != tracev1.Span_SPAN_KIND_SERVER || check.GetTraceState() != "test=envoy" {
 		t.Errorf("authorization span kind = %v, tracestate = %q", check.GetKind(), check.GetTraceState())

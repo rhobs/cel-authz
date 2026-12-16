@@ -1,28 +1,18 @@
-role_mappings:
-  - type: jwt
-    name: primary
-    issuer: https://idp.example.test/
-    subjects:
-      - kind: principal
-        namespace: organization
-        claim: organization_id
-
-tenants:
-  - name: prod-west
-    grants:
-      - subject:
-          kind: principal
-          source: primary
-          namespace: organization
-          id: org-acme
-        role: "metrics:read"
-
 data_sources:
   jwt:
     namespace: envoy.filters.http.jwt_authn
-    key: authz
   attributes:
     namespace: authz.test
     key: attributes
-    role: role
     tenant: tenant_id
+    role: role
+
+tenants:
+  - name: prod-west
+    roles:
+      - name: metrics:read
+        policies:
+          - name: metrics-read
+            match: >-
+              has(jwt.iss) && jwt.iss == "https://idp.example.test/" &&
+              has(jwt.organization_id) && jwt.organization_id == "org/acme"

@@ -16,14 +16,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	casbinv2 "github.com/casbin/casbin/v2"
 	authv3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 	"gopkg.in/yaml.v3"
 
 	"cel-authz/internal/pkg/authz"
-	"cel-authz/internal/pkg/casbin"
 	"cel-authz/internal/pkg/observability"
 	"cel-authz/pkg/api"
 )
@@ -31,19 +29,17 @@ import (
 const shutdownTimeout = 5 * time.Second
 
 type Config struct {
-	APIConfigPath     string
-	MaxHierarchyLevel int
-	GRPCAddr          string
-	HTTPAddr          string
-	LogLevel          slog.Level
-	Trace             observability.TraceConfig
+	ConfigFile string
+	GRPCAddr   string
+	HTTPAddr   string
+	LogLevel   slog.Level
+	Trace      observability.TraceConfig
 }
 
 func ParseFlags(args []string) (Config, error) {
 	flags := flag.NewFlagSet("cel-authz", flag.ContinueOnError)
 	var config Config
-	flags.StringVar(&config.APIConfigPath, "api-config", "", "path to authorization API YAML")
-	flags.IntVar(&config.MaxHierarchyLevel, "max-hierarchy-level", casbin.DefaultMaxHierarchyLevel, "maximum membership links in a policy chain")
+	flags.StringVar(&config.ConfigFile, "config-file", "", "path to authorization configuration YAML")
 	flags.StringVar(&config.GRPCAddr, "grpc-addr", ":9000", "gRPC authorization listen address")
 	flags.StringVar(&config.HTTPAddr, "http-addr", ":8080", "HTTP probes and metrics listen address")
 	flags.TextVar(&config.LogLevel, "log-level", slog.LevelInfo, "minimum log level: debug, info, warn, error")
@@ -52,18 +48,14 @@ func ParseFlags(args []string) (Config, error) {
 	flags.BoolVar(&config.Trace.Insecure, "otlp-insecure", false, "use plaintext for the OTLP connection")
 	flags.DurationVar(&config.Trace.Timeout, "otlp-timeout", 5*time.Second, "OTLP export timeout")
 	flags.Float64Var(&config.Trace.SampleRatio, "trace-sample-ratio", 1, "root trace sample ratio (0 to 1)")
-	flags.BoolVar(&config.Trace.IncludeSubjects, "trace-include-subjects", false, "include subject identifiers in authorization spans")
 	if err := flags.Parse(args); err != nil {
 		return Config{}, err
 	}
 	if len(flags.Args()) != 0 {
 		return Config{}, fmt.Errorf("unexpected arguments: %s", strings.Join(flags.Args(), " "))
 	}
-	if strings.TrimSpace(config.APIConfigPath) == "" {
-		return Config{}, errors.New("API config path must not be empty")
-	}
-	if config.MaxHierarchyLevel <= 0 {
-		return Config{}, errors.New("max-hierarchy-level must be positive")
+	if strings.TrimSpace(config.ConfigFile) == "" {
+		return Config{}, errors.New("config file path must not be empty")
 	}
 	if strings.TrimSpace(config.GRPCAddr) == "" || strings.TrimSpace(config.HTTPAddr) == "" {
 		return Config{}, errors.New("listen addresses must not be empty")
@@ -91,26 +83,14 @@ type serveResult struct {
 	err       error
 }
 
-type authorizationConfig struct {
-	api      api.API
-	enforcer *casbinv2.Enforcer
-}
-
 func Run(ctx context.Context, config Config) error {
-	slog.InfoContext(ctx, "starting authz server", "api_config", config.APIConfigPath,
+	slog.InfoContext(ctx, "starting authz server", "config_file", config.ConfigFile,
 		"log_level", config.LogLevel.String())
-	authorization, err := prepareAuthorization(config.APIConfigPath, config.MaxHierarchyLevel)
+	authorization, err := prepareAuthorization(config.ConfigFile)
 	if err != nil {
 		return err
 	}
-	grants := 0
-	for _, tenant := range authorization.api.Tenants {
-		grants += len(tenant.Grants)
-	}
-	slog.InfoContext(ctx, "authorization policy loaded",
-		"role_mappings", len(authorization.api.RoleMappings), "groups", len(authorization.api.Groups),
-		"tenants", len(authorization.api.Tenants), "grants", grants,
-		"max_hierarchy_level", config.MaxHierarchyLevel)
+	slog.InfoContext(ctx, "authorization policy loaded", "policies", authorization.PolicyCount())
 
 	grpcListener, err := net.Listen("tcp", config.GRPCAddr)
 	if err != nil {
@@ -127,49 +107,49 @@ func Run(ctx context.Context, config Config) error {
 	return serve(ctx, grpcListener, httpListener, config.Trace, authorization)
 }
 
-func prepareAuthorization(path string, maxHierarchyLevel int) (authorizationConfig, error) {
+func prepareAuthorization(path string) (*authz.Policy, error) {
 	if strings.TrimSpace(path) == "" {
-		return authorizationConfig{}, errors.New("API config path must not be empty")
+		return nil, errors.New("config file path must not be empty")
 	}
 	contents, err := os.ReadFile(path)
 	if err != nil {
-		return authorizationConfig{}, fmt.Errorf("read API config %q: %w", path, err)
+		return nil, fmt.Errorf("read config file %q: %w", path, err)
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(contents))
 	decoder.KnownFields(true)
 	var config api.API
 	if err := decoder.Decode(&config); err != nil {
 		if errors.Is(err, io.EOF) {
-			return authorizationConfig{}, fmt.Errorf("API config %q is empty", path)
+			return nil, fmt.Errorf("config file %q is empty", path)
 		}
-		return authorizationConfig{}, fmt.Errorf("decode API config %q: %w", path, err)
+		return nil, fmt.Errorf("decode config file %q: %w", path, err)
 	}
 	var extra yaml.Node
 	if err := decoder.Decode(&extra); err == nil {
-		return authorizationConfig{}, fmt.Errorf("API config %q has multiple YAML documents", path)
+		return nil, fmt.Errorf("config file %q has multiple YAML documents", path)
 	} else if !errors.Is(err, io.EOF) {
-		return authorizationConfig{}, fmt.Errorf("decode API config %q: %w", path, err)
+		return nil, fmt.Errorf("decode config file %q: %w", path, err)
 	}
-	modelConf, policyCSV, err := casbin.Compile(config)
+	policy, err := authz.Compile(config)
 	if err != nil {
-		return authorizationConfig{}, fmt.Errorf("compile API config %q: %w", path, err)
+		return nil, fmt.Errorf("compile config file %q: %w", path, err)
 	}
-	enforcer, err := casbin.NewEnforcer(modelConf, policyCSV, maxHierarchyLevel)
-	if err != nil {
-		return authorizationConfig{}, fmt.Errorf("load Casbin policy from API config %q: %w", path, err)
-	}
-	return authorizationConfig{api: config, enforcer: enforcer}, nil
+	return policy, nil
 }
 
-func serve(ctx context.Context, grpcListener, httpListener net.Listener, traceConfig observability.TraceConfig, authorization authorizationConfig) error {
+func serve(ctx context.Context, grpcListener, httpListener net.Listener, traceConfig observability.TraceConfig, authorization *authz.Policy) error {
+	metrics, err := observability.NewMetrics()
+	if err != nil {
+		return err
+	}
 	provider, err := observability.NewTraceProvider(ctx, traceConfig)
 	if err != nil {
 		return err
 	}
 	slog.DebugContext(ctx, "tracing configured", "service", traceConfig.ServiceName,
-		"sample_ratio", traceConfig.SampleRatio, "include_subjects", traceConfig.IncludeSubjects)
+		"sample_ratio", traceConfig.SampleRatio)
 
-	application := newApp(provider, observability.NewMetrics(), authorization, traceConfig.IncludeSubjects)
+	application := newApp(provider, metrics, authorization)
 	serveErr := application.serve(ctx, grpcListener, httpListener)
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
@@ -182,10 +162,10 @@ func serve(ctx context.Context, grpcListener, httpListener net.Listener, traceCo
 	return serveErr
 }
 
-func newApp(provider trace.TracerProvider, metrics *observability.Metrics, authorization authorizationConfig, traceIncludeSubjects bool) *app {
+func newApp(provider trace.TracerProvider, metrics *observability.Metrics, authorization *authz.Policy) *app {
 	application := &app{grpcServer: grpc.NewServer()}
 	authv3.RegisterAuthorizationServer(application.grpcServer,
-		authz.NewService(authorization.api, authorization.enforcer, provider.Tracer("cel-authz/authz"), metrics, traceIncludeSubjects),
+		authz.NewService(authorization, provider.Tracer("cel-authz/authz"), metrics),
 	)
 
 	mux := http.NewServeMux()

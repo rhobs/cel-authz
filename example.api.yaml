@@ -1,143 +1,35 @@
-# role_mappings map claims to subjects and groups.
-# A claim is a top-level key or a list of nested keys in the JWT payload.
-# External subjects are identified by source, kind, namespace, and ID.
-# The source is the name of the role mapping that extracts the subject.
-# The ID is the value of the claim at the specified path.
-# If the value at the claim path is a list, use many: true to map
-# each element to a separate subject or group.
-role_mappings:
-  - type: jwt
-    name: internal-sso
-    issuer: https://issuer.example.com/
-    subjects:
-
-      - kind: principal
-        namespace: organization
-        claim: organization_id
-
-      - kind: principal
-        namespace: user
-        claim: user_id
-
-      - kind: principal
-        namespace: email
-        claim: email
-        when:
-          claim: email_verified
-          equals: true
-
-      - kind: principal
-        namespace: service_account
-        claim: service_account_id
-
-      - kind: group
-        namespace: role
-        claim: [realm_access, roles]
-        many: true
-
-# groups are collections of subjects that can be granted roles together.
-# Members can be principals or other groups.
-# Configured groups use the local namespace; nested groups are transitive.
-# Local group references omit source; external members require it.
-# Cycles between configured groups are invalid.
-groups:
-  - name: my-custom-trace-access-group
-    namespace: local
-    members:
-      - kind: group
-        source: internal-sso
-        namespace: role
-        id: trace-reader
-      - kind: principal
-        source: internal-sso
-        namespace: email
-        id: "analyst@example.com"
-
-# grants assign roles to subjects or groups within each tenant.
-tenants:
-  - name: prod-west
-    grants:
-      - subject:
-          kind: principal
-          source: internal-sso
-          namespace: organization
-          id: org-acme
-        role: "metrics:read"
-
-      - subject:
-          kind: principal
-          source: internal-sso
-          namespace: organization
-          id: org-acme
-        role: "logs:read"
-
-      - subject:
-          kind: principal
-          source: internal-sso
-          namespace: organization
-          id: org-acme
-        role: "traces:read"
-
-      - subject:
-          kind: principal
-          source: internal-sso
-          namespace: organization
-          id: org-acme
-        role: "alerts:read"
-
-      - subject:
-          kind: principal
-          source: internal-sso
-          namespace: organization
-          id: org-acme
-        role: "silences:read"
-
-  - name: shared-demo
-    grants:
-      - subject:
-          kind: principal
-          source: internal-sso
-          namespace: organization
-          id: org-acme
-        role: "metrics:read"
-
-      - subject:
-          kind: principal
-          source: internal-sso
-          namespace: user
-          id: u123
-        role: "logs:read"
-
-      - subject:
-          kind: principal
-          source: internal-sso
-          namespace: email
-          id: "analyst@example.com"
-        role: "metrics:read"
-
-      - subject:
-          kind: group
-          source: internal-sso
-          namespace: role
-          id: trace-reader
-        role: "traces:read"
-
-      - subject:
-          kind: group
-          namespace: local
-          id: my-custom-trace-access-group
-        role: "traces:read"
-
-# data_sources select the two filter metadata inputs used for authorization.
-# jwt contains claims from the Envoy JWT authn filter.
-# attributes contains authorization inputs. The role input comes from its
-# role key, such as role: metrics:read.
 data_sources:
   jwt:
     namespace: envoy.filters.http.jwt_authn
-    key: authz
   attributes:
-    namespace: REPLACE_WITH_FILTER_METADATA_NAMESPACE
-    key: REPLACE_WITH_ATTRIBUTES_KEY
-    role: role
+    namespace: authz
+    key: attributes
     tenant: tenant_id
+    role: role
+
+tenants:
+  - name: prod-west
+    roles:
+      - name: metrics:read
+        policies:
+          - name: organization-reader
+            match: >-
+              has(jwt.iss) && jwt.iss == "https://issuer.example.com/" &&
+              has(jwt.organization_id) && jwt.organization_id == "org-acme"
+      - name: metrics:write
+        policies:
+          - name: internal-writer
+            match: >-
+              has(jwt.iss) && jwt.iss == "https://issuer.example.com/" &&
+              has(jwt.realm_access) && has(jwt.realm_access.roles) &&
+              "metrics-writer" in jwt.realm_access.roles
+
+  - name: sandbox
+    roles:
+      - name: metrics:read
+        policies:
+          - name: organization-reader
+            match: >-
+              has(jwt.iss) && jwt.iss == "https://issuer.example.com/" &&
+              has(jwt.organization_id) &&
+              jwt.organization_id == "org-sandbox"

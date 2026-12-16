@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"reflect"
 
 	authv3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
 	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
@@ -14,165 +13,154 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"cel-authz/internal/pkg/expression"
 	"cel-authz/internal/pkg/observability"
-	"cel-authz/pkg/api"
 )
-
-type policyEnforcer interface {
-	Enforce(...any) (bool, error)
-}
 
 // Service implements Envoy's v3 authorization API.
 type Service struct {
 	authv3.UnimplementedAuthorizationServer
-	config               api.API
-	enforcer             policyEnforcer
-	tracer               trace.Tracer
-	metrics              *observability.Metrics
-	logger               *slog.Logger
-	traceIncludeSubjects bool
+	policy  *Policy
+	tracer  trace.Tracer
+	metrics *observability.Metrics
+	logger  *slog.Logger
 }
 
-// NewService creates a new Service with the given configuration, policy enforcer, tracer, and metrics.
-func NewService(config api.API, enforcer policyEnforcer, tracer trace.Tracer, metrics *observability.Metrics, traceIncludeSubjects bool) *Service {
-	value := reflect.ValueOf(enforcer)
-	if !value.IsValid() || (value.Kind() == reflect.Pointer && value.IsNil()) {
-		panic("policy enforcer must not be nil")
+func NewService(policy *Policy, tracer trace.Tracer, metrics *observability.Metrics) *Service {
+	if policy == nil || metrics == nil || tracer == nil {
+		panic("authorization dependencies must not be nil")
 	}
-	return &Service{config: config, enforcer: enforcer, tracer: tracer, metrics: metrics, logger: slog.Default(), traceIncludeSubjects: traceIncludeSubjects}
+	return &Service{policy: policy, tracer: tracer, metrics: metrics, logger: slog.Default()}
 }
 
-type decision string
-
-func (d decision) String() string {
-	return string(d)
+type evaluation struct{ name, outcome string }
+type policyError struct {
+	Policy string `json:"policy"`
+	Reason string `json:"reason"`
 }
 
-type reason string
-
-func (r reason) String() string {
-	return string(r)
+type checkResult struct {
+	decision, reason string
+	matched          []string
+	evaluations      []evaluation
+	policyErrors     []policyError
 }
-
-const (
-	decisionDeny    decision = "deny"
-	decisionAllow   decision = "allow"
-	defaultDecision          = decisionDeny
-
-	// Input failure reasons come from resolver sentinel errors.
-	reasonInvalidRequest    reason = "invalid_request"
-	reasonInvalidAttributes reason = "invalid_attributes"
-	reasonInvalidTenant     reason = "invalid_tenant"
-	reasonInvalidRole       reason = "invalid_role"
-	reasonInvalidJWT        reason = "invalid_jwt"
-	reasonUnknownIssuer     reason = "unknown_issuer"
-	reasonNoSubjects        reason = "no_subjects"
-
-	reasonEvaluationError reason = "evaluation_error"
-	reasonMatchedGrant    reason = "matched_grant"
-	reasonNoGrant         reason = "no_grant"
-)
 
 func (s *Service) Check(ctx context.Context, request *authv3.CheckRequest) (*authv3.CheckResponse, error) {
-	ctx = extractEnvoyTraceContext(ctx)
-	ctx, span := s.tracer.Start(ctx, "ext_authz.Check", trace.WithSpanKind(trace.SpanKindServer))
-	checkDecision, checkReason := defaultDecision, reasonEvaluationError
-	var inputs ResolvedInputs
-	var logError error
-	defer func() {
-		span.SetAttributes(
-			attribute.String("ext_authz.decision", checkDecision.String()),
-			attribute.String("ext_authz.reason", checkReason.String()),
-		)
-		s.metrics.ObserveCheck(checkDecision.String(), inputs.Tenant)
-		if logError != nil {
-			s.metrics.ObserveError(checkReason.String(), inputs.Tenant)
+	ctx, span := s.tracer.Start(extractEnvoyTraceContext(ctx), "ext_authz.Check", trace.WithSpanKind(trace.SpanKindServer))
+	defer span.End()
+	inputs, err := ResolveInputs(s.policy.sources, request)
+	rules, scopeErr := s.policy.selectRules(&inputs)
+	if err == nil {
+		err = scopeErr
+	}
+	result := checkResult{decision: "deny", reason: "invalid_request"}
+	if err == nil {
+		result = s.evaluate(ctx, inputs.Inputs, rules)
+	} else {
+		switch {
+		case errors.Is(err, ErrInvalidMetadata):
+			result.reason = "invalid_metadata"
+		case errors.Is(err, ErrInvalidTenant):
+			result.reason = "invalid_tenant"
+		case errors.Is(err, ErrInvalidRole):
+			result.reason = "invalid_role"
+		case errors.Is(err, ErrUnknownTenant):
+			result.reason = "unknown_tenant"
+		case errors.Is(err, ErrUnknownRole):
+			result.reason = "unknown_role"
 		}
-		s.logCheck(ctx, span.SpanContext(), inputs, checkDecision, checkReason, logError)
-		span.End()
-	}()
-	recordRequestTrace(span, request)
-
-	inputs, issuer, err := resolveInputsForCheck(s.config, request)
-	recordCheckInputs(span, inputs, issuer, s.traceIncludeSubjects)
+	}
+	if ctx.Err() != nil {
+		result.decision, result.reason = "deny", "canceled"
+	}
+	level := slog.LevelDebug
+	if len(result.policyErrors) > 0 || result.reason == "cost_exhausted" {
+		level = slog.LevelError
+	}
+	for _, evaluation := range result.evaluations {
+		s.metrics.ObservePolicy(evaluation.name, evaluation.outcome, inputs.Tenant, inputs.Role)
+	}
 	if err != nil {
-		checkReason = inputErrorReason(err)
-		logError = err
-		recordCheckError(span, err, "input resolution failed")
-		return deniedResponse("Invalid authorization context"), nil
+		s.metrics.ObserveInputError(result.reason, inputs.Tenant, inputs.Role)
 	}
-	for _, subject := range inputs.SubjectKeys {
-		allowed, enforceErr := s.enforcer.Enforce(subject, inputs.Tenant, inputs.RoleKey)
-		if enforceErr != nil {
-			checkReason = reasonEvaluationError
-			// Enforcer errors can contain subject values.
-			logError = errors.New("policy evaluation failed")
-			if s.traceIncludeSubjects {
-				span.SetAttributes(attribute.String("ext_authz.error_subject", subject))
-			}
-			recordCheckError(span, logError, "policy evaluation failed")
-			return deniedResponse("Access denied"), nil
-		}
-
-		// return on first allowed grant
-		if allowed {
-			checkDecision = decisionAllow
-			checkReason = reasonMatchedGrant
-			if s.traceIncludeSubjects {
-				span.SetAttributes(attribute.String("ext_authz.matched_subject", subject))
-			}
-			return allowedResponse(), nil
-		}
+	span.SetAttributes(attribute.String("ext_authz.decision", result.decision), attribute.String("ext_authz.reason", result.reason))
+	if len(result.matched) > 0 {
+		span.SetAttributes(attribute.StringSlice("ext_authz.matched_policies", result.matched))
 	}
-
-	checkReason = reasonNoGrant
-	return deniedResponse("Access denied"), nil
+	span.SetAttributes(attribute.String("ext_authz.tenant", inputs.Tenant), attribute.String("ext_authz.role", inputs.Role))
+	if len(result.policyErrors) > 0 {
+		names := make([]string, len(result.policyErrors))
+		for i, failure := range result.policyErrors {
+			names[i] = failure.Policy
+		}
+		span.SetAttributes(attribute.StringSlice("ext_authz.error_policies", names))
+	}
+	if result.reason == "cost_exhausted" || result.reason == "canceled" || err != nil {
+		span.SetStatus(otelcodes.Error, result.reason)
+		span.RecordError(errors.New(result.reason))
+	}
+	s.logCheck(ctx, span.SpanContext(), inputs.Tenant, inputs.Role, result, level)
+	if result.decision == "allow" {
+		return allowedResponse(), nil
+	}
+	return deniedResponse(), nil
 }
 
-func inputErrorReason(err error) reason {
-	switch {
-	case errors.Is(err, ErrInvalidRequest):
-		return reasonInvalidRequest
-	case errors.Is(err, ErrInvalidAttributes):
-		return reasonInvalidAttributes
-	case errors.Is(err, ErrInvalidTenant):
-		return reasonInvalidTenant
-	case errors.Is(err, ErrInvalidRole):
-		return reasonInvalidRole
-	case errors.Is(err, ErrInvalidJWT):
-		return reasonInvalidJWT
-	case errors.Is(err, ErrUnknownIssuer):
-		return reasonUnknownIssuer
-	case errors.Is(err, ErrNoSubjects):
-		return reasonNoSubjects
-	default:
-		return reasonEvaluationError
+func (s *Service) evaluate(ctx context.Context, inputs expression.Inputs, rules []rule) checkResult {
+	result := checkResult{decision: "deny", reason: "no_match"}
+	var totalCost uint64
+	for _, rule := range rules {
+		if ctx.Err() != nil {
+			result.reason = "canceled"
+			return result
+		}
+		if totalCost >= expression.RequestCostLimit {
+			result.reason = "cost_exhausted"
+			return result
+		}
+		evalCtx, span := s.tracer.Start(ctx, "policy.evaluate")
+		allowed, cost, err := rule.program.Eval(evalCtx, inputs)
+		totalCost += cost
+		if totalCost > expression.RequestCostLimit {
+			err = expression.ErrCostLimit
+		}
+		outcome := "no_match"
+		if err != nil || totalCost > expression.RequestCostLimit || ctx.Err() != nil {
+			outcome = "error"
+		} else if allowed {
+			outcome = "match"
+		}
+		span.SetAttributes(attribute.String("authz.policy", rule.name), attribute.String("authz.outcome", outcome), attribute.Int64("cel.cost", int64(cost)))
+		if outcome == "error" {
+			span.SetStatus(otelcodes.Error, "policy evaluation failed")
+			span.SetAttributes(attribute.String("authz.error_reason", expression.FailureReason(err)))
+		}
+		span.End()
+		result.evaluations = append(result.evaluations, evaluation{name: rule.name, outcome: outcome})
+		if outcome == "error" {
+			result.policyErrors = append(result.policyErrors, policyError{Policy: rule.name, Reason: expression.FailureReason(err)})
+		}
+		if ctx.Err() != nil {
+			result.reason = "canceled"
+			return result
+		}
+		if totalCost > expression.RequestCostLimit {
+			result.reason = "cost_exhausted"
+			return result
+		}
+		if outcome == "match" {
+			result.decision, result.reason = "allow", "matched_policy"
+			result.matched = []string{rule.name}
+			return result
+		}
 	}
-}
-
-func recordCheckError(span trace.Span, err error, description string) {
-	span.RecordError(err)
-	span.SetStatus(otelcodes.Error, description)
+	return result
 }
 
 func allowedResponse() *authv3.CheckResponse {
-	return &authv3.CheckResponse{
-		Status: status.New(codes.OK, "").Proto(),
-		HttpResponse: &authv3.CheckResponse_OkResponse{
-			OkResponse: &authv3.OkHttpResponse{},
-		},
-	}
+	return &authv3.CheckResponse{Status: status.New(codes.OK, "").Proto(), HttpResponse: &authv3.CheckResponse_OkResponse{OkResponse: &authv3.OkHttpResponse{}}}
 }
-
-func deniedResponse(message string) *authv3.CheckResponse {
-	denied := &authv3.DeniedHttpResponse{
-		Status: &typev3.HttpStatus{Code: typev3.StatusCode_Forbidden},
-		Body:   message,
-	}
-	return &authv3.CheckResponse{
-		Status: status.New(codes.PermissionDenied, message).Proto(),
-		HttpResponse: &authv3.CheckResponse_DeniedResponse{
-			DeniedResponse: denied,
-		},
-	}
+func deniedResponse() *authv3.CheckResponse {
+	return &authv3.CheckResponse{Status: status.New(codes.PermissionDenied, "Access denied").Proto(), HttpResponse: &authv3.CheckResponse_DeniedResponse{DeniedResponse: &authv3.DeniedHttpResponse{Status: &typev3.HttpStatus{Code: typev3.StatusCode_Forbidden}, Body: "Access denied"}}}
 }

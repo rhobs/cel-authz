@@ -1,132 +1,27 @@
-role_mappings:
-  - type: jwt
-    name: primary
-    issuer: https://idp.example.test/
-    subjects:
-      - kind: principal
-        namespace: organization
-        claim: organization_id
-      - kind: principal
-        namespace: user
-        claim: user_id
-      - kind: principal
-        namespace: email
-        claim: email
-        when:
-          claim: email_verified
-          equals: true
-      - kind: group
-        namespace: role
-        claim: [realm_access, roles]
-        many: true
-
-  - type: jwt
-    name: partner
-    issuer: https://partner.example.test/
-    subjects:
-      - kind: principal
-        namespace: partner
-        claim: account_id
-      - kind: principal
-        namespace: organization
-        claim: organization_id
-      - kind: principal
-        namespace: user
-        claim: user_id
-      - kind: principal
-        namespace: email
-        claim: email
-        when:
-          claim: email_verified
-          equals: true
-      - kind: group
-        namespace: role
-        claim: [realm_access, roles]
-        many: true
-
-groups:
-  - name: viewers
-    namespace: local
-    members:
-      - kind: group
-        source: primary
-        namespace: role
-        id: logs-reader
-      - kind: group
-        source: partner
-        namespace: role
-        id: partner-logs-reader
-
-  - name: operators
-    namespace: local
-    members:
-      - kind: group
-        namespace: local
-        id: viewers
-      - kind: principal
-        source: primary
-        namespace: user
-        id: u123
-
-tenants:
-  - name: prod-west
-    grants:
-      - subject:
-          kind: principal
-          source: primary
-          namespace: organization
-          id: org/acme
-        role: "metrics:read"
-
-      - subject:
-          kind: group
-          source: primary
-          namespace: role
-          id: metrics-writer
-        role: "metrics:write"
-
-      - subject:
-          kind: group
-          namespace: local
-          id: operators
-        role: "logs:read"
-
-      - subject:
-          kind: principal
-          source: primary
-          namespace: user
-          id: direct-user
-        role: "logs:write"
-
-      - subject:
-          kind: principal
-          source: primary
-          namespace: email
-          id: reader@example.test
-        role: "metrics:read"
-
-      - subject:
-          kind: principal
-          source: partner
-          namespace: partner
-          id: partner-account
-        role: "metrics:read"
-
-  - name: sandbox
-    grants:
-      - subject:
-          kind: principal
-          source: primary
-          namespace: organization
-          id: org/acme
-        role: "metrics:write"
-
 data_sources:
   jwt:
     namespace: envoy.filters.http.jwt_authn
-    key: authz
   attributes:
     namespace: authz.test
     key: attributes
-    role: role
     tenant: tenant_id
+    role: role
+
+tenants:
+  - name: prod-west
+    roles:
+      - name: metrics:read
+        policies:
+          - name: broken-allow
+            match: jwt.absent == "value"
+          - name: metrics-read
+            match: >-
+              has(jwt.iss) && jwt.iss == "https://idp.example.test/" &&
+              has(jwt.organization_id) && jwt.organization_id == "org/acme"
+
+  - name: sandbox
+    roles:
+      - name: metrics:read
+        policies:
+          - name: metrics-read
+            match: 'false'

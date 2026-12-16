@@ -1,135 +1,281 @@
 # cel-authz
 
-cel-authz is an authorization service for Envoy. Use a YAML file to
-define which users, organizations, service accounts, and groups can access
-each tenant.
+cel-authz evaluates CEL authorization policies for Envoy. Each request
+selects a tenant and a required role. CEL policies decide whether the
+caller can access that scope.
 
-Envoy verifies the JWT and supplies the tenant and required role. The
-service allows the request if a matching subject has that role in the
-tenant. Otherwise, Envoy returns HTTP 403. Missing or invalid inputs also
-cause a denial.
+Policies can use:
 
-## Features
+- Verified JWT claims.
+- Trusted attributes.
+- Selected Envoy request properties.
 
-- Separate role grants for each tenant.
-- JWT claim mappings for multiple identity sources.
-- Direct grants to principals or groups, with nested local groups.
-- Nested claim paths, lists of subjects, and Boolean claim conditions.
-- Policy validation at startup, including group references and cycles.
-- Prometheus metrics, structured logs, and OpenTelemetry traces.
+## Contents
 
-## Configuration API
+- [Access decisions](#access-decisions)
+- [Configuration](#configuration)
+  - [Metadata sources](#metadata-sources)
+  - [Tenants, roles, and policies](#tenants-roles-and-policies)
+  - [Startup validation](#startup-validation)
+- [CEL inputs](#cel-inputs)
+  - [JWT claims](#jwt-claims)
+  - [Attribute access](#attribute-access)
+  - [Envoy properties](#envoy-properties)
+  - [Execution limits](#execution-limits)
+- [Run](#run)
+  - [Build from source](#build-from-source)
+  - [Run the container](#run-the-container)
+  - [Interfaces](#interfaces)
+  - [Runtime settings](#runtime-settings)
+- [Connect Envoy](#connect-envoy)
+- [Observability](#observability)
+  - [Logs](#logs)
+  - [Traces](#traces)
+  - [Metrics](#metrics)
+- [Development](#development)
 
-The API file defines identities, groups, access grants, and request inputs:
+## Access decisions
 
-| Field | Purpose |
+The service selects policies by the exact tenant and role names. It
+evaluates only that policy set, in configuration order.
+
+| Condition | Result |
 | --- | --- |
-| `role_mappings` | Extract subjects from JWT claims for each identity source. |
-| `groups` | Combine subjects into reusable local groups. Optional. |
-| `tenants` | Assign roles to subjects within each tenant. |
-| `data_sources` | Select JWT claims and access attributes from metadata. |
+| Missing, invalid, or unknown selector | Deny before CEL evaluation. |
+| Policy returns `true` | Allow and stop evaluation. |
+| Policy returns `false` | Continue to the next policy. |
+| Policy evaluation fails | Record the failure and continue. |
+| No policy returns `true` | Deny access. |
+| Invalid metadata | Deny access. |
+| Request is canceled | Deny access. |
+| Request cost budget is exhausted | Deny access. |
 
-For example, this policy gives organization `org-acme` the `metrics:read`
-role in tenant `prod-west`:
+Denials return HTTP 403. A policy that reaches its own execution limit can
+be skipped while request budget remains. Policies in other scopes do not
+consume that budget. Failures are recorded even if a later policy allows
+access.
+
+## Configuration
+
+Save the configuration in a YAML file:
 
 ```yaml
-role_mappings:
-  - type: jwt
-    name: internal-sso
-    issuer: https://issuer.example.com/
-    subjects:
-      - kind: principal
-        namespace: organization
-        claim: organization_id
-
-tenants:
-  - name: prod-west
-    grants:
-      - subject:
-          source: internal-sso
-          kind: principal
-          namespace: organization
-          id: org-acme
-        role: metrics:read
-
 data_sources:
   jwt:
     namespace: envoy.filters.http.jwt_authn
-    key: authz
   attributes:
     namespace: authz
     key: attributes
-    role: role
     tenant: tenant_id
+    role: role
+
+tenants:
+  - name: prod-west
+    roles:
+      - name: metrics:read
+        policies:
+          - name: organization-reader
+            match: >-
+              has(jwt.iss) && jwt.iss == "https://issuer.example.com/" &&
+              has(jwt.organization_id) && jwt.organization_id == "org-acme"
 ```
 
-A verified JWT from this issuer with `organization_id: org-acme` matches
-that grant. The request is allowed when its access attributes contain
-`tenant_id: prod-west` and `role: metrics:read`.
+See [example.api.yaml](example.api.yaml) for more policies. The
+[API types](pkg/api/api.go) define all configuration fields.
 
-A subject is a principal, such as a user or organization, or a group.
-The subject's `source` names the role mapping. This keeps identities from
-different mappings separate, even when their IDs match. Subject namespaces
-name the type of identifier, such as `organization`, `user`, or `email`.
-Role names are defined by your grants.
+### Metadata sources
 
-Use `claim: [realm_access, roles]` for a nested claim and `many: true` to
-map each string in a list. Add a `when` condition to require a Boolean
-claim, such as `email_verified: true`, before a mapping applies.
+The `data_sources.attributes` object is required:
 
-Local groups use `kind: group` and `namespace: local`. They can contain
-principals and other groups from multiple identity sources. External
-members name their `source`; local group references omit it. A role
-granted to a group also applies to members of its nested groups. Group
-cycles cause startup to fail.
+| Field | Purpose |
+| --- | --- |
+| `namespace` | Trusted attribute metadata namespace. |
+| `key` | Key of the attributes object in that namespace. |
+| `tenant` | Attribute key used to select the tenant. |
+| `role` | Attribute key used to select the required role. |
 
-See [example.api.yaml](example.api.yaml) for a complete example with
-users, organizations, service accounts, conditional email mappings, and
-group grants. The [API types](pkg/api/api.go) define the YAML fields.
+The `tenant` and `role` mappings name literal top-level attribute keys.
+The keys must differ. Each request must supply both selector values as
+nonempty strings of at most 256 bytes. Control characters and surrounding
+whitespace are invalid.
+
+The role names the permission required by the request, such as
+`metrics:read`. Derive it from trusted route configuration. JWT role claims
+remain identity inputs for CEL and do not select the required role.
+A separate library or gateway filter can supply the normalized attributes.
+
+The `data_sources.jwt` object is optional:
+
+| Field | Purpose |
+| --- | --- |
+| `namespace` | Envoy metadata namespace with a verified JWT payload. |
+
+### Tenants, roles, and policies
+
+| Entry | Required fields | Names must be unique within |
+| --- | --- | --- |
+| Tenant | `name`, `roles` | The configuration file. |
+| Role | `name`, `policies` | The tenant. |
+| Policy | `name`, `match` | The tenant and role pair. |
+
+Tenant selection does not prove that the caller has access. Each CEL
+expression must check the caller's verified claims or trusted access
+attributes within its configured scope.
+
+There are no implicit global policies or wildcard fallbacks. Restrict
+policy publication to each author's permitted configuration scope.
+
+### Startup validation
+
+The service validates the file and compiles all expressions before it
+opens listeners. Startup fails for:
+
+- Empty tenant, role, or policy lists.
+- Invalid or duplicate names.
+- Missing attribute source or selector mappings.
+- Unknown YAML fields or multiple YAML documents.
+- Invalid expressions or policy results without a Boolean type.
+- JWT expressions without a configured JWT source.
+
+Restart the service after configuration changes.
+
+## CEL inputs
+
+| Input | Source |
+| --- | --- |
+| `jwt` | One verified provider payload. |
+| `attributes` | The configured trusted metadata object. |
+| `envoy` | Selected native authorization request properties. |
+
+Nested objects, lists, and scalar types are preserved. A malformed
+configured metadata object denies the request.
+
+### JWT claims
+
+Envoy verifies tokens before it calls cel-authz. The service does not
+decode Authorization headers or verify tokens itself.
+
+The JWT namespace must contain exactly one object when a payload is
+present. The provider key is removed before evaluation. An absent verified
+payload becomes an empty map.
+
+Configure Envoy to verify all issuers permitted by the deployment. A policy
+can check `jwt.iss` to select its required verified identity source.
+
+### Attribute access
+
+| Expression | Meaning |
+| --- | --- |
+| `jwt.realm_access.roles` | Read a nested roles list. |
+| `attributes["service.name"]` | Read a literal dotted key. |
+| `attributes.enabled == true` | Return a Boolean from a dynamic flag. |
+
+Use `has()` to guard optional fields. An unguarded missing key can cause
+an evaluation error:
+
+```cel
+has(jwt.organization_id) && jwt.organization_id == "org-acme"
+```
+
+### Envoy properties
+
+The `envoy` map exposes these properties when available:
+
+| Property | Meaning |
+| --- | --- |
+| `request.method` | HTTP method. |
+| `request.url_path` | URL path without the query string. |
+| `request.host` | Request host. |
+| `request.scheme` | Request scheme. |
+| `request.protocol` | HTTP protocol. |
+| `source.address` | Source socket address. |
+| `source.port` | Source socket port. |
+| `destination.address` | Destination socket address. |
+| `destination.port` | Destination socket port. |
+| `connection.requested_server_name` | TLS server name from Envoy. |
+
+Source and destination fields require socket addresses. The requested
+server name requires TLS session data from Envoy. The URL path retains
+its external prefix. Unavailable properties are absent.
+
+Headers, query strings, bodies, and peer certificates are not exposed.
+
+### Execution limits
+
+| Limit | Value |
+| --- | --- |
+| Expression source length | 8,192 characters. |
+| Parser recursion depth | 64. |
+| Nested comprehensions | 3. |
+| Cost per policy evaluation | 10,000 CEL cost units. |
+| Tracked allocation per evaluation | 1 MiB. |
+| Cumulative policy cost per request | 100,000 CEL cost units. |
+| Policies per tenant and role pair | 256. |
+
+The request budget applies only to the selected tenant and role. Limits
+are checked between expressions and by each CEL program. The allocation
+limit applies to tracked CEL allocations, not the whole process.
 
 ## Run
 
-To build the binary, install Go 1.26.12 or later and Make. Save your API
-configuration as `api.yaml`, then run:
+### Build from source
+
+Install Go 1.26.12 or later and Make. Save the configuration as `api.yaml`,
+then run:
 
 ```sh
 make build
-./bin/cel-authz -api-config=api.yaml
+./bin/cel-authz -config-file=api.yaml
 ```
 
-Or build and run the container with your API file mounted read-only:
+### Run the container
 
 ```sh
 docker build -t cel-authz .
 docker run --rm -p 127.0.0.1:9000:9000 -p 127.0.0.1:8080:8080 \
   -v "$(pwd)/api.yaml:/etc/cel-authz/api.yaml:ro" \
-  cel-authz -api-config=/etc/cel-authz/api.yaml
+  cel-authz -config-file=/etc/cel-authz/api.yaml
 ```
 
-The service reads and validates the API file at startup. Restart it after
-policy changes. Invalid configuration causes startup to fail.
+### Interfaces
 
 | Port | Interface |
 | --- | --- |
-| `9000` | Envoy v3 external authorization over gRPC |
-| `8080` | `/livez`, `/readyz`, and `/metrics` over HTTP |
+| `9000` | Envoy v3 external authorization over gRPC. |
+| `8080` | HTTP probes and metrics. |
 
-Use `-grpc-addr` and `-http-addr` to change the listen addresses.
-Readiness reports HTTP 200 while the gRPC server runs. Use
-`./bin/cel-authz -help` for all settings.
+| HTTP path | Purpose |
+| --- | --- |
+| `/livez` | Liveness probe. |
+| `/readyz` | Readiness probe; returns 200 while the gRPC server runs. |
+| `/metrics` | Prometheus metrics. |
+
+### Runtime settings
+
+| Flag | Default | Purpose |
+| --- | --- | --- |
+| `-config-file` | Required | Authorization configuration file. |
+| `-grpc-addr` | `:9000` | gRPC listener address. |
+| `-http-addr` | `:8080` | HTTP listener address. |
+| `-log-level` | `info` | Minimum log level. |
+| `-service-name` | `cel-authz` | Trace service name. |
+| `-otlp-endpoint` | `localhost:4317` | OTLP gRPC collector. |
+| `-otlp-insecure` | `false` | Use plaintext for OTLP. |
+| `-otlp-timeout` | `5s` | OTLP export timeout. |
+| `-trace-sample-ratio` | `1` | Sampling ratio for new root traces. |
+
+Use `./bin/cel-authz -help` for all settings.
 
 ## Connect Envoy
 
-The gRPC listener uses plaintext and trusts the claims and attributes
-that Envoy supplies. Restrict access to trusted Envoy instances.
+The gRPC listener uses plaintext and trusts Envoy's inputs. Restrict access
+to trusted Envoy instances.
 
-Put JWT verification and the filter that sets access attributes before
-`ext_authz`. Set the JWT filter's `payload_in_metadata` to `authz`.
-For the API example above, send access attributes under the `attributes`
-key in the `authz` metadata namespace.
-
-Configure an HTTP/2 cluster named `cel-authz` for port 9000, then
-add the authorization filter:
+1. Put JWT verification and trusted attribute filters before `ext_authz`.
+2. Set `payload_in_metadata` in each JWT provider.
+3. Use metadata namespaces that match the configuration file.
+4. Configure an HTTP/2 cluster named `cel-authz` for port 9000.
+5. Add the authorization filter:
 
 ```yaml
 name: envoy.filters.http.ext_authz
@@ -147,33 +293,96 @@ typed_config:
     - authz
 ```
 
-Use the metadata namespaces and keys from your API file. Derive the
-required role from trusted route configuration. Limit tenant values to
-keep the number of metric series bounded.
+Only one verified payload can be present in the selected JWT namespace for
+each request. Keep attribute metadata separate from caller headers. Derive
+required operations from trusted route configuration.
 
 ## Observability
 
-The `/metrics` endpoint exposes Go and process metrics, authorization
-checks by tenant and decision (`jwt_ext_authz_total`), and input or policy
-errors by tenant and reason (`jwt_ext_authz_errors_total`). A normal denial
-due to a missing grant is not an error. Use Envoy metrics for RPC latency.
+### Logs
 
-Logs go to stderr. Use `-log-level=debug` to see individual access
-decisions. Logs omit JWT payloads, headers, subject IDs, and query strings.
+Logs go to stderr. Use `-log-level=debug` for access decisions. Policy
+failures are logged at error level.
 
-Traces go to an OTLP gRPC collector. Set `-otlp-endpoint` to the collector
-address. TLS is enabled by default; use `-otlp-insecure` for plaintext.
-The service follows the parent trace's sampling decision. Use
-`-trace-sample-ratio` to control sampling when there is no parent trace.
-A missing collector does not affect authorization or readiness.
+| Field | Content |
+| --- | --- |
+| `decision` | `allow` or `deny`. |
+| `reason` | Decision or failure category. |
+| `tenant`, `role` | Recognized configuration names. |
+| `matched_policies` | The matching policy, when present. |
+| `policy_errors` | Failed policy names and fixed error reasons. |
+| `trace_id`, `span_id` | Available trace correlation IDs. |
 
-Subject IDs are omitted from traces by default. Enable
-`-trace-include-subjects` only if your trace storage permits user IDs and
-email addresses.
+Raw CEL errors and request values are omitted.
+
+### Traces
+
+Traces use OTLP gRPC. Set `-otlp-endpoint` to the collector address. TLS is
+enabled by default; use `-otlp-insecure` for plaintext. The service follows
+the parent trace's sampling decision. Use `-trace-sample-ratio` for root
+traces.
+
+The `ext_authz.Check` span records:
+
+| Attribute | Content |
+| --- | --- |
+| `ext_authz.tenant` | Recognized tenant name. |
+| `ext_authz.role` | Recognized required role. |
+| `ext_authz.decision` | `allow` or `deny`. |
+| `ext_authz.reason` | Decision or failure category. |
+| `ext_authz.matched_policies` | The matching policy, when present. |
+| `ext_authz.error_policies` | Names of policies that failed evaluation. |
+
+Each evaluated policy has a `policy.evaluate` child span:
+
+| Attribute | Content |
+| --- | --- |
+| `authz.policy` | Policy name. |
+| `authz.outcome` | `match`, `no_match`, or `error`. |
+| `cel.cost` | Evaluation cost in CEL units. |
+| `authz.error_reason` | Fixed failure category, when present. |
+
+Failed policies have error status on their child spans. A handled policy
+error does not set error status on a successful access decision. A missing
+collector does not change authorization or readiness.
+
+JWT claims, headers, request paths, and request bodies are omitted from
+telemetry.
+
+### Metrics
+
+The `/metrics` endpoint exposes Go and process metrics plus:
+
+| Metric | Purpose |
+| --- | --- |
+| `cel_authz_policy_evaluations_total` | Policy matches, nonmatches, errors. |
+| `cel_authz_input_errors_total` | Input and selector failures by reason. |
+
+Both counters have tenant and role labels. Policy evaluations also have
+policy and outcome labels. Only recognized configuration names are used.
+
+| Selector failure | Tenant label | Role label |
+| --- | --- | --- |
+| Unknown tenant | Empty | Empty |
+| Unknown role in a recognized tenant | Recognized tenant | Empty |
+
+Unrecognized names are omitted from metrics, logs, and traces.
+
+A request can evaluate multiple policies within its selected scope. Policy
+counters measure policy work, not request totals. Policies after the first
+match and policies in other scopes are not counted.
+
+Use Envoy metrics for request totals, transport errors, authorization
+latency, and allow or deny totals.
 
 ## Development
 
-Run `make lint` and `make test-race` for local checks. Install `envoy` on
-`PATH` and run `make test-integration` for tests with a real Envoy process.
-Use `make bench` for authorization benchmarks and `make update-golden` to
-update the policy fixtures after an intentional policy format change.
+| Command | Purpose |
+| --- | --- |
+| `make lint` | Check formatting and lint rules. |
+| `make test-race` | Run tests with the race detector. |
+| `make test-integration` | Run tests with a real Envoy process. |
+| `make bench` | Run authorization and tenant dispatch benchmarks. |
+| `make test-fuzz` | Fuzz the request input adapter. |
+
+Integration tests require `envoy` on `PATH`.

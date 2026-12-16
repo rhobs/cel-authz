@@ -4,123 +4,131 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"io"
 	"log/slog"
 	"strings"
 	"testing"
 
-	"google.golang.org/grpc/metadata"
+	otelcodes "go.opentelemetry.io/otel/codes"
+	"google.golang.org/grpc/codes"
+
+	"cel-authz/pkg/api"
 )
 
-func TestCheckLogging(t *testing.T) {
-	for _, test := range []struct {
-		name            string
-		minimum         slog.Level
-		deny            bool
-		invalid         bool
-		fail            bool
-		unsampled       bool
-		includeSubjects bool
-		wantLevel       string
-		wantReason      string
-	}{
-		{name: "allow is quiet at info", minimum: slog.LevelInfo},
-		{name: "denial is quiet at info", minimum: slog.LevelInfo, deny: true},
-		{name: "invalid input is quiet at info", minimum: slog.LevelInfo, invalid: true},
-		{name: "allow at debug", minimum: slog.LevelDebug, wantLevel: "DEBUG", wantReason: "matched_grant"},
-		{name: "denial at debug", minimum: slog.LevelDebug, deny: true, wantLevel: "DEBUG", wantReason: "no_grant"},
-		{name: "invalid input at debug", minimum: slog.LevelDebug, invalid: true, wantLevel: "DEBUG", wantReason: "invalid_request"},
-		{name: "evaluation failure at info", minimum: slog.LevelInfo, fail: true, wantLevel: "ERROR", wantReason: "evaluation_error"},
-		{name: "subject tracing keeps logs private", minimum: slog.LevelDebug, fail: true, includeSubjects: true, wantLevel: "ERROR", wantReason: "evaluation_error"},
-		{name: "unsampled denial", minimum: slog.LevelDebug, deny: true, unsampled: true, wantLevel: "DEBUG", wantReason: "no_grant"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			config := loadInputsConfig(t)
-			var enforcer policyEnforcer = compiledEnforcer(t, config)
-			if test.fail {
-				enforcer = sensitiveErrorEnforcer{}
+func TestScopeTelemetryAndPrivacy(t *testing.T) {
+	s, exporter := tracedService(t, loadConfig(t))
+	var output bytes.Buffer
+	s.logger = slog.New(slog.NewJSONHandler(&output, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	request := newRequest(t)
+	request.Attributes.MetadataContext.FilterMetadata["envoy.filters.http.jwt_authn"] = object(t, map[string]any{"provider": map[string]any{"iss": "https://idp.example.test/", "organization_id": "org/acme", "private": "jwt-private"}})
+	if _, err := s.Check(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	var record map[string]any
+	if err := json.Unmarshal(output.Bytes(), &record); err != nil {
+		t.Fatal(err)
+	}
+	if record["tenant"] != "prod-west" || record["role"] != "metrics:read" {
+		t.Fatal("missing scope log fields")
+	}
+	attrs := spanAttributes(rootSpan(t, exporter).Attributes)
+	if attrs["ext_authz.tenant"].AsString() != "prod-west" || attrs["ext_authz.role"].AsString() != "metrics:read" {
+		t.Fatal("missing scope trace attributes")
+	}
+	encoded, err := json.Marshal(exporter.GetSpans())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []string{"query-private", "header-private", "jwt-private", "org/acme"} {
+		if strings.Contains(output.String()+string(encoded), private) {
+			t.Fatalf("private request input reached telemetry: %s", private)
+		}
+	}
+	text := metricsText(t, s)
+	if !strings.Contains(text, `cel_authz_policy_evaluations_total{outcome="match",policy="metrics-read",role="metrics:read",tenant="prod-west"} 1`) {
+		t.Fatal("missing scope metric labels")
+	}
+	for _, unwanted := range []string{"jwt_ext_authz_total", "check_duration", "telemetry_errors"} {
+		if strings.Contains(text, unwanted) {
+			t.Fatalf("unexpected metric %s", unwanted)
+		}
+	}
+}
+func TestPolicyErrorDiagnosticsAreSanitized(t *testing.T) {
+	for _, allow := range []bool{false, true} {
+		name := "deny"
+		if allow {
+			name = "allow after errors"
+		}
+		t.Run(name, func(t *testing.T) {
+			config := loadConfig(t)
+			config.Tenants[0].Roles[0].Policies = []api.Policy{
+				{Name: "broken-type", Match: `attributes.bad.startsWith("x")`},
+				{Name: "missing-field", Match: `jwt.absent == "value"`},
 			}
-			service, exporter, _ := newTracedService(t, config, enforcer, test.includeSubjects)
+			if allow {
+				config.Tenants[0].Roles[0].Policies = append(config.Tenants[0].Roles[0].Policies, api.Policy{Name: "allow", Match: "true"})
+			}
+			s, exporter := tracedService(t, config)
 			var output bytes.Buffer
-			service.logger = slog.New(slog.NewJSONHandler(&output, &slog.HandlerOptions{Level: test.minimum}))
-			request := newInputRequest()
-			request.Attributes.Request.Http.Path = "/query?token=query-private"
-			request.Attributes.Request.Http.Headers = map[string]string{"authorization": "Bearer header-private"}
-			setInputJWT(t, request, map[string]any{
-				"iss": "https://idp.example.test/", "organization_id": "org/acme", "private": "jwt-private",
-			})
-			if test.deny {
-				setInputAttributes(t, request, map[string]any{"tenant_id": "other", "role": "telemetry:read"})
-			} else if test.invalid {
-				request = nil
+			s.logger = slog.New(slog.NewJSONHandler(&output, nil))
+			request := newRequest(t)
+			request.Attributes.MetadataContext.FilterMetadata["authz.test"] = object(t, map[string]any{"attributes": map[string]any{"bad": []any{"private-value"}, "tenant_id": "prod-west", "role": "metrics:read"}})
+			want := codes.PermissionDenied
+			if allow {
+				want = codes.OK
 			}
-			flags := "01"
-			if test.unsampled {
-				flags = "00"
+			check(t, s, request, want)
+			var record struct {
+				Level    string `json:"level"`
+				Decision string `json:"decision"`
+				Reason   string `json:"reason"`
+				Errors   []struct {
+					Policy string `json:"policy"`
+					Reason string `json:"reason"`
+				} `json:"policy_errors"`
 			}
-			const traceID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-			ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
-				"traceparent", "00-"+traceID+"-bbbbbbbbbbbbbbbb-"+flags,
-			))
-			if _, err := service.Check(ctx, request); err != nil {
+			if err := json.Unmarshal(output.Bytes(), &record); err != nil {
 				t.Fatal(err)
 			}
-			if test.wantLevel == "" {
-				if output.Len() != 0 {
-					t.Error("routine check produced a log at info")
-				}
-				return
+			if len(record.Errors) != 2 || record.Errors[0].Policy != "broken-type" || record.Errors[1].Policy != "missing-field" || record.Errors[0].Reason != "evaluation_error" || record.Errors[1].Reason != "evaluation_error" || record.Level != "ERROR" {
+				t.Fatalf("missing policy failure diagnostics: %+v", record)
 			}
-			decoder := json.NewDecoder(&output)
-			var record map[string]any
-			if err := decoder.Decode(&record); err != nil {
-				t.Fatalf("decode check log: %v", err)
+			decision, reason := "deny", "no_match"
+			if allow {
+				decision, reason = "allow", "matched_policy"
 			}
-			for key, want := range map[string]string{
-				"level": test.wantLevel, "reason": test.wantReason, "trace_id": traceID,
-			} {
-				if record[key] != want {
-					t.Errorf("log %s = %v, want %q", key, record[key], want)
-				}
+			if record.Decision != decision || record.Reason != reason {
+				t.Fatalf("incorrect final decision in log: %+v", record)
 			}
-			if _, exists := record["duration_ms"]; exists {
-				t.Error("check log includes a duration")
+			root := rootSpan(t, exporter)
+			attrs := spanAttributes(root.Attributes)
+			if attrs["ext_authz.decision"].AsString() != decision || len(attrs["ext_authz.error_policies"].AsStringSlice()) != 2 {
+				t.Fatal("incorrect trace decision or missing failures")
 			}
-			if !test.invalid {
-				tenant := "prod"
-				if test.deny {
-					tenant = "other"
-				}
-				if record["tenant"] != tenant || record["role"] != "role/telemetry:read" || record["subject_count"] != float64(1) {
-					t.Errorf("incorrect check context: %v", record)
+			if allow && root.Status.Code == otelcodes.Error {
+				t.Fatal("handled policy failure marked successful authorization span as failed")
+			}
+			failures := 0
+			for _, span := range exporter.GetSpans() {
+				if span.Name == "policy.evaluate" && span.Status.Code == otelcodes.Error {
+					failures++
 				}
 			}
-			if test.unsampled {
-				if len(exporter.GetSpans()) != 0 {
-					t.Error("unsampled check exported a span")
-				}
-			} else if span := onlyCheckSpan(t, exporter); record["span_id"] != span.SpanContext.SpanID().String() {
-				t.Error("check log does not identify the authorization span")
+			if failures != 2 {
+				t.Fatal("missing policy failure spans")
 			}
-			encoded, err := json.Marshal(record)
+			for _, policy := range []string{"broken-type", "missing-field"} {
+				if !strings.Contains(metricsText(t, s), `outcome="error",policy="`+policy+`"`) {
+					t.Fatalf("missing error metric for %s", policy)
+				}
+			}
+			encoded, err := json.Marshal(exporter.GetSpans())
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, private := range []string{"query-private", "header-private", "jwt-private", "org/acme", "raw-enforcer-detail"} {
-				if strings.Contains(string(encoded), private) {
-					t.Errorf("check log includes private input %q", private)
-				}
-			}
-			if err := decoder.Decode(&record); err != io.EOF {
-				t.Error("check produced more than one log record")
+			if strings.Contains(output.String()+string(encoded), "private-value") {
+				t.Fatal("private input leaked through failure diagnostics")
 			}
 		})
 	}
-}
-
-type sensitiveErrorEnforcer struct{}
-
-func (sensitiveErrorEnforcer) Enforce(...any) (bool, error) {
-	return false, errors.New("raw-enforcer-detail for org/acme")
 }

@@ -7,33 +7,19 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-func (s *Service) logCheck(ctx context.Context, span trace.SpanContext, inputs ResolvedInputs,
-	checkDecision decision, checkReason reason, err error,
-) {
-	level := slog.LevelDebug
-	if checkReason == reasonEvaluationError {
-		level = slog.LevelError
-	}
+func (s *Service) logCheck(ctx context.Context, span trace.SpanContext, tenant, role string, result checkResult, level slog.Level) {
 	if !s.logger.Enabled(ctx, level) {
 		return
 	}
-	attrs := []slog.Attr{
-		slog.String("decision", checkDecision.String()),
-		slog.String("reason", checkReason.String()),
-		slog.Int("subject_count", len(inputs.SubjectKeys)),
+	attrs := []slog.Attr{slog.String("decision", result.decision), slog.String("reason", result.reason), slog.String("tenant", tenant), slog.String("role", role)}
+	if len(result.policyErrors) > 0 {
+		attrs = append(attrs, slog.Any("policy_errors", result.policyErrors))
+	}
+	if len(result.matched) > 0 {
+		attrs = append(attrs, slog.Any("matched_policies", result.matched))
 	}
 	if span.IsValid() {
-		attrs = append(attrs, slog.String("trace_id", span.TraceID().String()),
-			slog.String("span_id", span.SpanID().String()))
-	}
-	if inputs.Tenant != "" {
-		attrs = append(attrs, slog.String("tenant", inputs.Tenant))
-	}
-	if inputs.RoleKey != "" {
-		attrs = append(attrs, slog.String("role", inputs.RoleKey))
-	}
-	if err != nil {
-		attrs = append(attrs, slog.String("error", err.Error()))
+		attrs = append(attrs, slog.String("trace_id", span.TraceID().String()), slog.String("span_id", span.SpanID().String()))
 	}
 	s.logger.LogAttrs(ctx, level, "authorization check completed", attrs...)
 }

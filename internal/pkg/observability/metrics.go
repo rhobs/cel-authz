@@ -1,6 +1,7 @@
 package observability
 
 import (
+	"fmt"
 	"net/http"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -8,44 +9,36 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
-// Metrics owns the registry used by the authz server and its HTTP handler.
+// Metrics records policy internals; Envoy owns request and transport metrics.
 type Metrics struct {
 	registry *prometheus.Registry
-	checks   *prometheus.CounterVec
-	errors   *prometheus.CounterVec
+	policies *prometheus.CounterVec
+	inputs   *prometheus.CounterVec
 }
 
-func NewMetrics() *Metrics {
-	registry := prometheus.NewRegistry()
-	checks := prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "jwt_ext_authz_total",
-		Help: "Authorization checks by tenant and decision, including errors.",
-	}, []string{"decision", "tenant"})
-	errors := prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "jwt_ext_authz_errors_total",
-		Help: "Authorization input and policy evaluation errors by tenant and reason.",
-	}, []string{"reason", "tenant"})
-	registry.MustRegister(
-		checks,
-		errors,
-		collectors.NewGoCollector(),
-		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
-	)
-	return &Metrics{
-		registry: registry,
-		checks:   checks,
-		errors:   errors,
+func NewMetrics() (*Metrics, error) {
+	m := &Metrics{registry: prometheus.NewRegistry()}
+	m.policies = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "cel_authz_policy_evaluations_total", Help: "CEL policy evaluations by configured policy and outcome.",
+	}, []string{"policy", "outcome", "tenant", "role"})
+	m.inputs = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "cel_authz_input_errors_total", Help: "Authorization input adaptation failures by reason.",
+	}, []string{"reason", "tenant", "role"})
+
+	for _, collector := range []prometheus.Collector{m.policies, m.inputs, collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{})} {
+		if err := m.registry.Register(collector); err != nil {
+			return nil, fmt.Errorf("register authorization metrics: %w", err)
+		}
 	}
+	return m, nil
 }
 
-func (m *Metrics) ObserveCheck(decision, tenant string) {
-	m.checks.WithLabelValues(decision, tenant).Inc()
+func (m *Metrics) ObservePolicy(policy, outcome, tenant, role string) {
+	m.policies.WithLabelValues(policy, outcome, tenant, role).Inc()
 }
-
-func (m *Metrics) ObserveError(reason, tenant string) {
-	m.errors.WithLabelValues(reason, tenant).Inc()
+func (m *Metrics) ObserveInputError(reason, tenant, role string) {
+	m.inputs.WithLabelValues(reason, tenant, role).Inc()
 }
-
 func (m *Metrics) Handler() http.Handler {
 	return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{})
 }

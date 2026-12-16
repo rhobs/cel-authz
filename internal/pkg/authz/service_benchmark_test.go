@@ -4,54 +4,32 @@ import (
 	"context"
 	"fmt"
 	"testing"
-
-	"go.opentelemetry.io/otel/trace/noop"
-	"google.golang.org/grpc/codes"
-
-	"cel-authz/internal/pkg/observability"
-	"cel-authz/pkg/api"
 )
 
 func BenchmarkCheck(b *testing.B) {
-	for _, grants := range []int{10, 1000} {
-		for _, subjects := range []int{1, 10} {
-			for _, allowed := range []bool{true, false} {
-				name := fmt.Sprintf("grants=%d/subjects=%d/allow=%t", grants, subjects, allowed)
-				b.Run(name, func(b *testing.B) {
-					config := loadInputsConfig(b)
-					config.Groups = nil
-					config.Tenants[0].Grants = make([]api.Grant, grants)
-					for i := range grants {
-						config.Tenants[0].Grants[i] = api.Grant{
-							Subject: api.SubjectRef{Source: "primary", Kind: api.SubjectKindGroup, Namespace: "role", ID: fmt.Sprintf("group-%d", i)},
-							Role:    "telemetry:read",
-						}
+	for _, count := range []int{1, 10, 100} {
+		for _, allowed := range []bool{true, false} {
+			b.Run(fmt.Sprintf("policies=%d/allow=%t", count, allowed), func(b *testing.B) {
+				config := loadConfig(b)
+				rule := config.Tenants[0].Roles[0].Policies[0]
+				config.Tenants[0].Roles[0].Policies = nil
+				for i := range count {
+					copy := rule
+					copy.Name = fmt.Sprintf("policy-%d", i)
+					config.Tenants[0].Roles[0].Policies = append(config.Tenants[0].Roles[0].Policies, copy)
+				}
+				s := newService(b, config, nil)
+				r := newRequest(b)
+				if !allowed {
+					delete(r.Attributes.MetadataContext.FilterMetadata, "envoy.filters.http.jwt_authn")
+				}
+				b.ReportAllocs()
+				for b.Loop() {
+					if _, err := s.Check(context.Background(), r); err != nil {
+						b.Fatal(err)
 					}
-					roles := make([]any, subjects)
-					for i := range subjects {
-						roles[i] = fmt.Sprintf("ungranted-%d", i)
-					}
-					wantCode := codes.PermissionDenied
-					if allowed {
-						roles[subjects-1] = "group-0"
-						wantCode = codes.OK
-					}
-					request := newInputRequest()
-					setInputJWT(b, request, map[string]any{
-						"iss": "https://idp.example.test/", "realm_access": map[string]any{"roles": roles},
-					})
-					service := NewService(config, compiledEnforcer(b, config),
-						noop.NewTracerProvider().Tracer("benchmark"), observability.NewMetrics(), false)
-					ctx := context.Background()
-					b.ReportAllocs()
-					for b.Loop() {
-						response, err := service.Check(ctx, request)
-						if err != nil || response.GetStatus().GetCode() != int32(wantCode) {
-							b.Fatalf("Check() = %v, %v; want %s", response, err, wantCode)
-						}
-					}
-				})
-			}
+				}
+			})
 		}
 	}
 }

@@ -1,43 +1,18 @@
-role_mappings:
-  - type: jwt
-    name: sso
-    issuer: https://idp.example.test/
-    subjects:
-      - kind: principal
-        namespace: email
-        claim: email
-        when:
-          claim: email_verified
-          equals: true
-      - kind: group
-        namespace: role
-        claim: [realm_access, roles]
-        many: true
-
-groups:
-  - name: operators
-    namespace: local
-    members:
-      - kind: principal
-        source: sso
-        namespace: email
-        id: "operator@example.test"
-
-tenants:
-  - name: test
-    grants:
-      - subject:
-          kind: group
-          namespace: local
-          id: operators
-        role: "telemetry:read"
-
 data_sources:
   jwt:
     namespace: envoy.filters.http.jwt_authn
-    key: authz
   attributes:
     namespace: authz.test
     key: attributes
-    role: role
     tenant: tenant_id
+    role: role
+
+tenants:
+  - name: prod-west
+    roles:
+      - name: metrics:read
+        policies:
+          - name: metrics-read
+            match: >-
+              has(jwt.iss) && jwt.iss == "https://idp.example.test/" &&
+              has(jwt.organization_id) && jwt.organization_id == "org/acme"

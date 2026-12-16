@@ -4,10 +4,7 @@ import (
 	"context"
 	"strings"
 
-	authv3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
-	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -25,27 +22,4 @@ func extractEnvoyTraceContext(ctx context.Context) context.Context {
 		carrier["tracestate"] = strings.Join(tracestate, ",")
 	}
 	return propagation.TraceContext{}.Extract(ctx, carrier)
-}
-
-func recordRequestTrace(span trace.Span, request *authv3.CheckRequest) {
-	httpRequest := request.GetAttributes().GetRequest().GetHttp()
-	if method := httpRequest.GetMethod(); method != "" {
-		span.SetAttributes(attribute.String("http.request.method", method))
-	}
-}
-
-func recordCheckInputs(span trace.Span, inputs ResolvedInputs, issuer string, includeSubjects bool) {
-	span.SetAttributes(attribute.Int("ext_authz.subject_count", len(inputs.SubjectKeys)))
-	if inputs.Tenant != "" {
-		span.SetAttributes(attribute.String("ext_authz.tenant", inputs.Tenant))
-	}
-	if inputs.RoleKey != "" {
-		span.SetAttributes(attribute.String("ext_authz.role", inputs.RoleKey))
-	}
-	if issuer != "" {
-		span.SetAttributes(attribute.String("ext_authz.jwt.issuer", issuer))
-	}
-	if includeSubjects && len(inputs.SubjectKeys) > 0 {
-		span.SetAttributes(attribute.StringSlice("ext_authz.subject_keys", inputs.SubjectKeys))
-	}
 }
