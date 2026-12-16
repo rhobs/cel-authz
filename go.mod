@@ -1,4 +1,4 @@
-module rhobs-ext-authz
+module cel-authz
 
 go 1.26.12
 

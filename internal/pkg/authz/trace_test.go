@@ -8,8 +8,8 @@ import (
 
 	"google.golang.org/grpc/codes"
 
-	"rhobs-ext-authz/internal/pkg/casbin"
-	"rhobs-ext-authz/pkg/api"
+	"cel-authz/internal/pkg/casbin"
+	"cel-authz/pkg/api"
 )
 
 func TestCheckTraceSubjectPrivacy(t *testing.T) {

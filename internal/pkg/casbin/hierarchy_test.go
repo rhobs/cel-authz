@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"rhobs-ext-authz/pkg/api"
+	"cel-authz/pkg/api"
 )
 
 func TestNewEnforcerHierarchyLimit(t *testing.T) {

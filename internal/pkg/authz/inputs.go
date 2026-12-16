@@ -9,8 +9,8 @@ import (
 	authv3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"rhobs-ext-authz/internal/pkg/casbin"
-	"rhobs-ext-authz/pkg/api"
+	"cel-authz/internal/pkg/casbin"
+	"cel-authz/pkg/api"
 )
 
 // Sentinel errors returned by ResolveInputs classify authorization input failures.

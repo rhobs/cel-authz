@@ -1,6 +1,6 @@
-# rhobs-ext-authz
+# cel-authz
 
-rhobs-ext-authz is an authorization service for Envoy. Use a YAML file to
+cel-authz is an authorization service for Envoy. Use a YAML file to
 define which users, organizations, service accounts, and groups can access
 each tenant.
 
@@ -55,9 +55,9 @@ tenants:
 data_sources:
   jwt:
     namespace: envoy.filters.http.jwt_authn
-    key: rhobs_authz
+    key: authz
   attributes:
-    namespace: rhobs.authz
+    namespace: authz
     key: attributes
     role: role
     tenant: tenant_id
@@ -94,16 +94,16 @@ configuration as `api.yaml`, then run:
 
 ```sh
 make build
-./bin/rhobs-ext-authz -api-config=api.yaml
+./bin/cel-authz -api-config=api.yaml
 ```
 
 Or build and run the container with your API file mounted read-only:
 
 ```sh
-docker build -t rhobs-ext-authz .
+docker build -t cel-authz .
 docker run --rm -p 127.0.0.1:9000:9000 -p 127.0.0.1:8080:8080 \
-  -v "$(pwd)/api.yaml:/etc/rhobs-ext-authz/api.yaml:ro" \
-  rhobs-ext-authz -api-config=/etc/rhobs-ext-authz/api.yaml
+  -v "$(pwd)/api.yaml:/etc/cel-authz/api.yaml:ro" \
+  cel-authz -api-config=/etc/cel-authz/api.yaml
 ```
 
 The service reads and validates the API file at startup. Restart it after
@@ -116,7 +116,7 @@ policy changes. Invalid configuration causes startup to fail.
 
 Use `-grpc-addr` and `-http-addr` to change the listen addresses.
 Readiness reports HTTP 200 while the gRPC server runs. Use
-`./bin/rhobs-ext-authz -help` for all settings.
+`./bin/cel-authz -help` for all settings.
 
 ## Connect Envoy
 
@@ -124,11 +124,11 @@ The gRPC listener uses plaintext and trusts the claims and attributes
 that Envoy supplies. Restrict access to trusted Envoy instances.
 
 Put JWT verification and the filter that sets access attributes before
-`ext_authz`. Set the JWT filter's `payload_in_metadata` to `rhobs_authz`.
+`ext_authz`. Set the JWT filter's `payload_in_metadata` to `authz`.
 For the API example above, send access attributes under the `attributes`
-key in the `rhobs.authz` metadata namespace.
+key in the `authz` metadata namespace.
 
-Configure an HTTP/2 cluster named `rhobs-ext-authz` for port 9000, then
+Configure an HTTP/2 cluster named `cel-authz` for port 9000, then
 add the authorization filter:
 
 ```yaml
@@ -140,11 +140,11 @@ typed_config:
   failure_mode_allow: false
   grpc_service:
     envoy_grpc:
-      cluster_name: rhobs-ext-authz
+      cluster_name: cel-authz
     timeout: 0.2s
   metadata_context_namespaces:
     - envoy.filters.http.jwt_authn
-    - rhobs.authz
+    - authz
 ```
 
 Use the metadata namespaces and keys from your API file. Derive the

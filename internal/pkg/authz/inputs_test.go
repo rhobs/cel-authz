@@ -12,8 +12,8 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 	"gopkg.in/yaml.v3"
 
-	"rhobs-ext-authz/internal/pkg/casbin"
-	"rhobs-ext-authz/pkg/api"
+	"cel-authz/internal/pkg/casbin"
+	"cel-authz/pkg/api"
 )
 
 const baseJWTPayload = `{"iss":"https://idp.example.test/","organization_id":"org/acme"}`

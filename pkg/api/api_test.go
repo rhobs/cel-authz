@@ -49,7 +49,7 @@ func TestDecodeAPI(t *testing.T) {
 	if grants := config.Tenants[0].Grants; len(grants) != 1 || grants[0].Subject.Namespace != "local" || grants[0].Subject.Source != "" || grants[0].Role != "telemetry:read" {
 		t.Errorf("grants = %+v, want a local group grant", grants)
 	}
-	if got := config.DataSources.JWT; got != (DynamicMetadataSource{Namespace: "envoy.filters.http.jwt_authn", Key: "rhobs_authz"}) {
+	if got := config.DataSources.JWT; got != (DynamicMetadataSource{Namespace: "envoy.filters.http.jwt_authn", Key: "authz"}) {
 		t.Errorf("JWT source = %+v, want JWT filter metadata", got)
 	}
 	if got := config.DataSources.Attributes; got != (AttributesSource{
@@ -78,7 +78,7 @@ func TestAPIYAMLRoundTrip(t *testing.T) {
 
 func TestDataSourcesYAMLRoundTrip(t *testing.T) {
 	want := DataSources{
-		JWT: DynamicMetadataSource{Namespace: "envoy.filters.http.jwt_authn", Key: "rhobs_authz"},
+		JWT: DynamicMetadataSource{Namespace: "envoy.filters.http.jwt_authn", Key: "authz"},
 		Attributes: AttributesSource{
 			Namespace: "authz.test", Key: "attributes", Role: "role", Tenant: "tenant_id",
 		},

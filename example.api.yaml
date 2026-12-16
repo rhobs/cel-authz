@@ -135,7 +135,7 @@ tenants:
 data_sources:
   jwt:
     namespace: envoy.filters.http.jwt_authn
-    key: rhobs_authz
+    key: authz
   attributes:
     namespace: REPLACE_WITH_FILTER_METADATA_NAMESPACE
     key: REPLACE_WITH_ATTRIBUTES_KEY

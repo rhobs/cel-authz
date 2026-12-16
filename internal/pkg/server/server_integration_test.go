@@ -24,13 +24,13 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"rhobs-ext-authz/internal/pkg/casbin"
-	"rhobs-ext-authz/internal/pkg/observability"
+	"cel-authz/internal/pkg/casbin"
+	"cel-authz/internal/pkg/observability"
 )
 
 const (
 	integrationAPIConfigPath = "testdata/integration.api.yaml"
-	integrationServiceName   = "rhobs-ext-authz-test"
+	integrationServiceName   = "cel-authz-test"
 	integrationParentSpanID  = "bbbbbbbbbbbbbbbb"
 
 	metricsReadRole  = "role/metrics:read"
@@ -596,7 +596,7 @@ func newIntegrationRequest(t *testing.T) *authv3.CheckRequest {
 				"attributes": map[string]any{"tenant_id": "prod-west", "role": "metrics:read"},
 			}),
 			"envoy.filters.http.jwt_authn": newMetadataStruct(t, map[string]any{
-				"rhobs_authz": map[string]any{
+				"authz": map[string]any{
 					"iss": "https://idp.example.test/", "organization_id": "org/acme",
 				},
 			}),
@@ -610,7 +610,7 @@ func newIntegrationRequest(t *testing.T) *authv3.CheckRequest {
 func setIntegrationJWT(t *testing.T, request *authv3.CheckRequest, payload any) {
 	t.Helper()
 	request.Attributes.MetadataContext.FilterMetadata["envoy.filters.http.jwt_authn"] =
-		newMetadataStruct(t, map[string]any{"rhobs_authz": payload})
+		newMetadataStruct(t, map[string]any{"authz": payload})
 }
 
 func setIntegrationTenantMetadata(t *testing.T, request *authv3.CheckRequest, tenant any) {
@@ -660,7 +660,7 @@ func assertCheckResponse(t *testing.T, response *authv3.CheckResponse, scenario 
 		t.Errorf("Check() response = %v, want HTTP 403 with %q", response, body)
 	}
 	for _, header := range denied.GetHeaders() {
-		if header.GetHeader().GetKey() == "x-rhobs-authz-trace-id" {
+		if header.GetHeader().GetKey() == "x-authz-trace-id" {
 			t.Error("denied response includes a custom trace ID header")
 		}
 	}

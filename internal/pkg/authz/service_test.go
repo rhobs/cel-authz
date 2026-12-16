@@ -22,9 +22,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 
-	"rhobs-ext-authz/internal/pkg/casbin"
-	"rhobs-ext-authz/internal/pkg/observability"
-	"rhobs-ext-authz/pkg/api"
+	"cel-authz/internal/pkg/casbin"
+	"cel-authz/internal/pkg/observability"
+	"cel-authz/pkg/api"
 )
 
 func TestCheckAllowsAndRecordsTelemetry(t *testing.T) {
@@ -529,7 +529,7 @@ func expectDenied(t *testing.T, response *authv3.CheckResponse, check tracetest.
 		t.Errorf("span decision = %q, want deny", got)
 	}
 	for _, header := range denied.GetHeaders() {
-		if header.GetHeader().GetKey() == "x-rhobs-authz-trace-id" {
+		if header.GetHeader().GetKey() == "x-authz-trace-id" {
 			t.Error("denied response includes a custom trace ID header")
 		}
 	}

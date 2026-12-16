@@ -124,7 +124,7 @@ tenants:
 data_sources:
   jwt:
     namespace: envoy.filters.http.jwt_authn
-    key: rhobs_authz
+    key: authz
   attributes:
     namespace: authz.test
     key: attributes

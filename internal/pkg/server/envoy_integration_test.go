@@ -115,7 +115,7 @@ func TestEnvoyAuthorizationAndTracing(t *testing.T) {
 			if scenario.body != "" && string(body) != scenario.body {
 				t.Errorf("body = %q, want %q", body, scenario.body)
 			}
-			if response.Header.Get("x-rhobs-authz-trace-id") != "" {
+			if response.Header.Get("x-authz-trace-id") != "" {
 				t.Error("response includes a custom trace ID header")
 			}
 		})

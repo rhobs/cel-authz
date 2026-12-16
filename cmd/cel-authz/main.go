@@ -11,8 +11,8 @@ import (
 
 	"go.opentelemetry.io/otel"
 
-	"rhobs-ext-authz/internal/pkg/observability"
-	"rhobs-ext-authz/internal/pkg/server"
+	"cel-authz/internal/pkg/observability"
+	"cel-authz/internal/pkg/server"
 )
 
 func main() {

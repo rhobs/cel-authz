@@ -15,9 +15,9 @@ import (
 	"go.opentelemetry.io/otel/trace/noop"
 	"gopkg.in/yaml.v3"
 
-	"rhobs-ext-authz/internal/pkg/casbin"
-	"rhobs-ext-authz/internal/pkg/observability"
-	"rhobs-ext-authz/pkg/api"
+	"cel-authz/internal/pkg/casbin"
+	"cel-authz/internal/pkg/observability"
+	"cel-authz/pkg/api"
 )
 
 const testAPIConfigPath = "testdata/server.api.yaml"
@@ -27,7 +27,7 @@ func TestParseFlags(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseFlags() error = %v", err)
 	}
-	if defaults.APIConfigPath != "api.yaml" || defaults.GRPCAddr != ":9000" || defaults.HTTPAddr != ":8080" || defaults.LogLevel != slog.LevelInfo || defaults.Trace.ServiceName != "rhobs-ext-authz" || defaults.Trace.Endpoint != "localhost:4317" || defaults.Trace.Insecure || defaults.Trace.SampleRatio != 1 {
+	if defaults.APIConfigPath != "api.yaml" || defaults.GRPCAddr != ":9000" || defaults.HTTPAddr != ":8080" || defaults.LogLevel != slog.LevelInfo || defaults.Trace.ServiceName != "cel-authz" || defaults.Trace.Endpoint != "localhost:4317" || defaults.Trace.Insecure || defaults.Trace.SampleRatio != 1 {
 		t.Fatalf("default config = %+v", defaults)
 	}
 	if defaults.MaxHierarchyLevel != 10 {
