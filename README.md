@@ -33,6 +33,7 @@ Policies can use:
   - [Traces](#traces)
   - [Metrics](#metrics)
 - [Development](#development)
+  - [Image publishing](#image-publishing)
 
 ## Access decisions
 
@@ -230,12 +231,20 @@ make build
 
 ### Run the container
 
+Images are available for Linux on amd64 and arm64.
+
 ```sh
-docker build -t cel-authz .
+docker pull quay.io/rhobs/cel-authz:latest
 docker run --rm -p 127.0.0.1:9000:9000 -p 127.0.0.1:8080:8080 \
   -v "$(pwd)/api.yaml:/etc/cel-authz/api.yaml:ro" \
-  cel-authz -config-file=/etc/cel-authz/api.yaml
+  quay.io/rhobs/cel-authz:latest -config-file=/etc/cel-authz/api.yaml
 ```
+
+Each merge to `main` publishes `latest` and `sha-<full-commit-sha>` after
+all CI checks pass. Use a commit tag or image digest to select a fixed
+build. Pull requests build both platforms without publishing.
+
+To build a local image, run `docker build -t cel-authz .`.
 
 ### Interfaces
 
@@ -386,3 +395,15 @@ latency, and allow or deny totals.
 | `make test-fuzz`        | Fuzz the request input adapter.                   |
 
 Integration tests require `envoy` on `PATH`.
+
+### Image publishing
+
+Set these GitHub Actions secrets for the repository:
+
+| Secret          | Value                        |
+|-----------------|------------------------------|
+| `QUAY_USERNAME` | Quay robot account username. |
+| `QUAY_PASSWORD` | Quay robot account token.    |
+
+Give the [robot account](https://docs.quay.io/glossary/robot-accounts.html)
+write access to `quay.io/rhobs/cel-authz`.
