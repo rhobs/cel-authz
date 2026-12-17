@@ -39,16 +39,16 @@ Policies can use:
 The service selects policies by the exact tenant and role names. It
 evaluates only that policy set, in configuration order.
 
-| Condition | Result |
-| --- | --- |
-| Missing, invalid, or unknown selector | Deny before CEL evaluation. |
-| Policy returns `true` | Allow and stop evaluation. |
-| Policy returns `false` | Continue to the next policy. |
-| Policy evaluation fails | Record the failure and continue. |
-| No policy returns `true` | Deny access. |
-| Invalid metadata | Deny access. |
-| Request is canceled | Deny access. |
-| Request cost budget is exhausted | Deny access. |
+| Condition                             | Result                           |
+|---------------------------------------|----------------------------------|
+| Missing, invalid, or unknown selector | Deny before CEL evaluation.      |
+| Policy returns `true`                 | Allow and stop evaluation.       |
+| Policy returns `false`                | Continue to the next policy.     |
+| Policy evaluation fails               | Record the failure and continue. |
+| No policy returns `true`              | Deny access.                     |
+| Invalid metadata                      | Deny access.                     |
+| Request is canceled                   | Deny access.                     |
+| Request cost budget is exhausted      | Deny access.                     |
 
 Denials return HTTP 403. A policy that reaches its own execution limit can
 be skipped while request budget remains. Policies in other scopes do not
@@ -87,12 +87,12 @@ See [example.api.yaml](example.api.yaml) for more policies. The
 
 The `data_sources.attributes` object is required:
 
-| Field | Purpose |
-| --- | --- |
-| `namespace` | Trusted attribute metadata namespace. |
-| `key` | Key of the attributes object in that namespace. |
-| `tenant` | Attribute key used to select the tenant. |
-| `role` | Attribute key used to select the required role. |
+| Field       | Purpose                                         |
+|-------------|-------------------------------------------------|
+| `namespace` | Trusted attribute metadata namespace.           |
+| `key`       | Key of the attributes object in that namespace. |
+| `tenant`    | Attribute key used to select the tenant.        |
+| `role`      | Attribute key used to select the required role. |
 
 The `tenant` and `role` mappings name literal top-level attribute keys.
 The keys must differ. Each request must supply both selector values as
@@ -106,17 +106,17 @@ A separate library or gateway filter can supply the normalized attributes.
 
 The `data_sources.jwt` object is optional:
 
-| Field | Purpose |
-| --- | --- |
+| Field       | Purpose                                               |
+|-------------|-------------------------------------------------------|
 | `namespace` | Envoy metadata namespace with a verified JWT payload. |
 
 ### Tenants, roles, and policies
 
-| Entry | Required fields | Names must be unique within |
-| --- | --- | --- |
-| Tenant | `name`, `roles` | The configuration file. |
-| Role | `name`, `policies` | The tenant. |
-| Policy | `name`, `match` | The tenant and role pair. |
+| Entry  | Required fields    | Names must be unique within |
+|--------|--------------------|-----------------------------|
+| Tenant | `name`, `roles`    | The configuration file.     |
+| Role   | `name`, `policies` | The tenant.                 |
+| Policy | `name`, `match`    | The tenant and role pair.   |
 
 Tenant selection does not prove that the caller has access. Each CEL
 expression must check the caller's verified claims or trusted access
@@ -141,11 +141,11 @@ Restart the service after configuration changes.
 
 ## CEL inputs
 
-| Input | Source |
-| --- | --- |
-| `jwt` | One verified provider payload. |
-| `attributes` | The configured trusted metadata object. |
-| `envoy` | Selected native authorization request properties. |
+| Input        | Source                                            |
+|--------------|---------------------------------------------------|
+| `jwt`        | One verified provider payload.                    |
+| `attributes` | The configured trusted metadata object.           |
+| `envoy`      | Selected native authorization request properties. |
 
 Nested objects, lists, and scalar types are preserved. A malformed
 configured metadata object denies the request.
@@ -164,10 +164,10 @@ can check `jwt.iss` to select its required verified identity source.
 
 ### Attribute access
 
-| Expression | Meaning |
-| --- | --- |
-| `jwt.realm_access.roles` | Read a nested roles list. |
-| `attributes["service.name"]` | Read a literal dotted key. |
+| Expression                   | Meaning                               |
+|------------------------------|---------------------------------------|
+| `jwt.realm_access.roles`     | Read a nested roles list.             |
+| `attributes["service.name"]` | Read a literal dotted key.            |
 | `attributes.enabled == true` | Return a Boolean from a dynamic flag. |
 
 Use `has()` to guard optional fields. An unguarded missing key can cause
@@ -181,18 +181,18 @@ has(jwt.organization_id) && jwt.organization_id == "org-acme"
 
 The `envoy` map exposes these properties when available:
 
-| Property | Meaning |
-| --- | --- |
-| `request.method` | HTTP method. |
-| `request.url_path` | URL path without the query string. |
-| `request.host` | Request host. |
-| `request.scheme` | Request scheme. |
-| `request.protocol` | HTTP protocol. |
-| `source.address` | Source socket address. |
-| `source.port` | Source socket port. |
-| `destination.address` | Destination socket address. |
-| `destination.port` | Destination socket port. |
-| `connection.requested_server_name` | TLS server name from Envoy. |
+| Property                           | Meaning                            |
+|------------------------------------|------------------------------------|
+| `request.method`                   | HTTP method.                       |
+| `request.url_path`                 | URL path without the query string. |
+| `request.host`                     | Request host.                      |
+| `request.scheme`                   | Request scheme.                    |
+| `request.protocol`                 | HTTP protocol.                     |
+| `source.address`                   | Source socket address.             |
+| `source.port`                      | Source socket port.                |
+| `destination.address`              | Destination socket address.        |
+| `destination.port`                 | Destination socket port.           |
+| `connection.requested_server_name` | TLS server name from Envoy.        |
 
 Source and destination fields require socket addresses. The requested
 server name requires TLS session data from Envoy. The URL path retains
@@ -202,15 +202,15 @@ Headers, query strings, bodies, and peer certificates are not exposed.
 
 ### Execution limits
 
-| Limit | Value |
-| --- | --- |
-| Expression source length | 8,192 characters. |
-| Parser recursion depth | 64. |
-| Nested comprehensions | 3. |
-| Cost per policy evaluation | 10,000 CEL cost units. |
-| Tracked allocation per evaluation | 1 MiB. |
+| Limit                              | Value                   |
+|------------------------------------|-------------------------|
+| Expression source length           | 8,192 characters.       |
+| Parser recursion depth             | 64.                     |
+| Nested comprehensions              | 3.                      |
+| Cost per policy evaluation         | 10,000 CEL cost units.  |
+| Tracked allocation per evaluation  | 1 MiB.                  |
 | Cumulative policy cost per request | 100,000 CEL cost units. |
-| Policies per tenant and role pair | 256. |
+| Policies per tenant and role pair  | 256.                    |
 
 The request budget applies only to the selected tenant and role. Limits
 are checked between expressions and by each CEL program. The allocation
@@ -239,30 +239,30 @@ docker run --rm -p 127.0.0.1:9000:9000 -p 127.0.0.1:8080:8080 \
 
 ### Interfaces
 
-| Port | Interface |
-| --- | --- |
+| Port   | Interface                                  |
+|--------|--------------------------------------------|
 | `9000` | Envoy v3 external authorization over gRPC. |
-| `8080` | HTTP probes and metrics. |
+| `8080` | HTTP probes and metrics.                   |
 
-| HTTP path | Purpose |
-| --- | --- |
-| `/livez` | Liveness probe. |
-| `/readyz` | Readiness probe; returns 200 while the gRPC server runs. |
-| `/metrics` | Prometheus metrics. |
+| HTTP path  | Purpose                                                  |
+|------------|----------------------------------------------------------|
+| `/livez`   | Liveness probe.                                          |
+| `/readyz`  | Readiness probe; returns 200 while the gRPC server runs. |
+| `/metrics` | Prometheus metrics.                                      |
 
 ### Runtime settings
 
-| Flag | Default | Purpose |
-| --- | --- | --- |
-| `-config-file` | Required | Authorization configuration file. |
-| `-grpc-addr` | `:9000` | gRPC listener address. |
-| `-http-addr` | `:8080` | HTTP listener address. |
-| `-log-level` | `info` | Minimum log level. |
-| `-service-name` | `cel-authz` | Trace service name. |
-| `-otlp-endpoint` | `localhost:4317` | OTLP gRPC collector. |
-| `-otlp-insecure` | `false` | Use plaintext for OTLP. |
-| `-otlp-timeout` | `5s` | OTLP export timeout. |
-| `-trace-sample-ratio` | `1` | Sampling ratio for new root traces. |
+| Flag                  | Default          | Purpose                           |
+|-----------------------|------------------|-----------------------------------|
+| `-config-file`        | Required         | Authorization configuration file. |
+| `-grpc-addr`          | `:9000`          | gRPC listener address.            |
+| `-http-addr`          | `:8080`          | HTTP listener address.            |
+| `-log-level`          | `info`           | Minimum log level.                |
+| `-service-name`       | `cel-authz`      | Trace service name.               |
+| `-otlp-endpoint`      | `localhost:4317` | OTLP gRPC collector.              |
+| `-otlp-insecure`      | `false`          | Use plaintext for OTLP.           |
+| `-otlp-timeout`       | `5s`             | OTLP export timeout.              |
+| `-trace-sample-ratio` | `1`              | Root trace sampling ratio.        |
 
 Use `./bin/cel-authz -help` for all settings.
 
@@ -304,14 +304,14 @@ required operations from trusted route configuration.
 Logs go to stderr. Use `-log-level=debug` for access decisions. Policy
 failures are logged at error level.
 
-| Field | Content |
-| --- | --- |
-| `decision` | `allow` or `deny`. |
-| `reason` | Decision or failure category. |
-| `tenant`, `role` | Recognized configuration names. |
-| `matched_policies` | The matching policy, when present. |
-| `policy_errors` | Failed policy names and fixed error reasons. |
-| `trace_id`, `span_id` | Available trace correlation IDs. |
+| Field                 | Content                                      |
+|-----------------------|----------------------------------------------|
+| `decision`            | `allow` or `deny`.                           |
+| `reason`              | Decision or failure category.                |
+| `tenant`, `role`      | Recognized configuration names.              |
+| `matched_policies`    | The matching policy, when present.           |
+| `policy_errors`       | Failed policy names and fixed error reasons. |
+| `trace_id`, `span_id` | Available trace correlation IDs.             |
 
 Raw CEL errors and request values are omitted.
 
@@ -324,22 +324,22 @@ traces.
 
 The `ext_authz.Check` span records:
 
-| Attribute | Content |
-| --- | --- |
-| `ext_authz.tenant` | Recognized tenant name. |
-| `ext_authz.role` | Recognized required role. |
-| `ext_authz.decision` | `allow` or `deny`. |
-| `ext_authz.reason` | Decision or failure category. |
-| `ext_authz.matched_policies` | The matching policy, when present. |
-| `ext_authz.error_policies` | Names of policies that failed evaluation. |
+| Attribute                    | Content                                   |
+|------------------------------|-------------------------------------------|
+| `ext_authz.tenant`           | Recognized tenant name.                   |
+| `ext_authz.role`             | Recognized required role.                 |
+| `ext_authz.decision`         | `allow` or `deny`.                        |
+| `ext_authz.reason`           | Decision or failure category.             |
+| `ext_authz.matched_policies` | The matching policy, when present.        |
+| `ext_authz.error_policies`   | Names of policies that failed evaluation. |
 
 Each evaluated policy has a `policy.evaluate` child span:
 
-| Attribute | Content |
-| --- | --- |
-| `authz.policy` | Policy name. |
-| `authz.outcome` | `match`, `no_match`, or `error`. |
-| `cel.cost` | Evaluation cost in CEL units. |
+| Attribute            | Content                               |
+|----------------------|---------------------------------------|
+| `authz.policy`       | Policy name.                          |
+| `authz.outcome`      | `match`, `no_match`, or `error`.      |
+| `cel.cost`           | Evaluation cost in CEL units.         |
 | `authz.error_reason` | Fixed failure category, when present. |
 
 Failed policies have error status on their child spans. A handled policy
@@ -353,18 +353,18 @@ telemetry.
 
 The `/metrics` endpoint exposes Go and process metrics plus:
 
-| Metric | Purpose |
-| --- | --- |
-| `cel_authz_policy_evaluations_total` | Policy matches, nonmatches, errors. |
-| `cel_authz_input_errors_total` | Input and selector failures by reason. |
+| Metric                               | Purpose                               |
+|--------------------------------------|---------------------------------------|
+| `cel_authz_policy_evaluations_total` | Policy matches, nonmatches, errors.   |
+| `cel_authz_input_errors_total`       | Input or selector failures by reason. |
 
 Both counters have tenant and role labels. Policy evaluations also have
 policy and outcome labels. Only recognized configuration names are used.
 
-| Selector failure | Tenant label | Role label |
-| --- | --- | --- |
-| Unknown tenant | Empty | Empty |
-| Unknown role in a recognized tenant | Recognized tenant | Empty |
+| Selector failure                    | Tenant label      | Role label |
+|-------------------------------------|-------------------|------------|
+| Unknown tenant                      | Empty             | Empty      |
+| Unknown role in a recognized tenant | Recognized tenant | Empty      |
 
 Unrecognized names are omitted from metrics, logs, and traces.
 
@@ -377,12 +377,12 @@ latency, and allow or deny totals.
 
 ## Development
 
-| Command | Purpose |
-| --- | --- |
-| `make lint` | Check formatting and lint rules. |
-| `make test-race` | Run tests with the race detector. |
-| `make test-integration` | Run tests with a real Envoy process. |
-| `make bench` | Run authorization and tenant dispatch benchmarks. |
-| `make test-fuzz` | Fuzz the request input adapter. |
+| Command                 | Purpose                                           |
+|-------------------------|---------------------------------------------------|
+| `make lint`             | Check formatting and lint rules.                  |
+| `make test-race`        | Run tests with the race detector.                 |
+| `make test-integration` | Run tests with a real Envoy process.              |
+| `make bench`            | Run authorization and tenant dispatch benchmarks. |
+| `make test-fuzz`        | Fuzz the request input adapter.                   |
 
 Integration tests require `envoy` on `PATH`.
