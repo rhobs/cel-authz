@@ -1,11 +1,14 @@
-FROM golang:1.26.12 AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.12 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd/ cmd/
 COPY internal/ internal/
 COPY pkg/ pkg/
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" \
+ARG TARGETOS
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags="-s -w" \
     -o /cel-authz ./cmd/cel-authz
 
 FROM scratch
